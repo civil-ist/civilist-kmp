@@ -37,6 +37,7 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingEndReason
 import com.vitorpamplona.marmot.features.devicePairing.PairingError
 import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
@@ -140,6 +141,9 @@ class DeviceGroupRouter(
         get() = engine.beforeHistoryImportHookForTest
         set(value) { engine.beforeHistoryImportHookForTest = value }
     private val transientIncompleteHistoryChats = linkedSetOf<HexKey>()
+    private val strictHistoryStore: GizaHistoryMessageStore? =
+        deviceStores?.let { GizaHistoryMessageStore(database, manager.signer.pubKey, it, clock) }
+    internal var beforeLoadHistoryForExportHookForTest: (suspend (HexKey) -> Unit)? = null
 
     internal fun currentClockSeconds(): Long = clock()
     internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
@@ -2633,6 +2637,7 @@ class DeviceGroupRouter(
     private sealed interface OwedBuildResult {
         data object Drop : OwedBuildResult
         data object Defer : OwedBuildResult
+        data object CapacityDeferred : OwedBuildResult
         data class Ready(
             val deliveries: List<PendingHistoryDelivery>,
             val truncated: Boolean,
@@ -2654,6 +2659,8 @@ class DeviceGroupRouter(
         now: Long,
         relayUrls: List<String>,
         expiresAt: Long,
+        remainingSlots: Int,
+        remainingBytes: Long,
     ): OwedBuildResult {
         val deviceGroupId = groups.deviceGroupNostrId() ?: return OwedBuildResult.Defer
         val deviceGroup = manager.groupManager.getGroup(deviceGroupId) ?: return OwedBuildResult.Defer
@@ -2673,9 +2680,11 @@ class DeviceGroupRouter(
             return OwedBuildResult.Drop
         }
         return try {
-            val epochs = manager.storedEpochs(owed.chat)
-            val expiries = manager.messageExpiries(owed.chat)
-            val events = manager.loadStoredMessages(owed.chat)
+            beforeLoadHistoryForExportHookForTest?.invoke(owed.chat)
+            val epochs = strictHistoryStore?.loadEpochs(owed.chat) ?: manager.storedEpochs(owed.chat)
+            val expiries = strictHistoryStore?.loadExpiries(owed.chat) ?: manager.messageExpiries(owed.chat)
+            val storedMessages = strictHistoryStore?.loadMessages(owed.chat) ?: manager.loadStoredMessages(owed.chat)
+            val events = storedMessages
                 .mapNotNull { json ->
                     val event = Event.fromJsonOrNull(json) ?: return@mapNotNull null
                     val epoch = epochs[event.id] ?: return@mapNotNull null
@@ -2686,7 +2695,7 @@ class DeviceGroupRouter(
                     HistoryEvent(
                         event = event,
                         epoch = epoch,
-                        retention = expiry?.let { (it - event.createdAt).coerceAtLeast(1L) },
+                        retention = expiry?.let { (it - event.createdAt).coerceAtLeast(1L) } ?: 0L,
                         grant = null,
                         keys = attKeys,
                     )
@@ -2694,35 +2703,49 @@ class DeviceGroupRouter(
                 .distinctBy { it.event.id }
                 .sortedBy { it.position }
 
+            val allInputIds = events.mapTo(HashSet()) { it.event.id.lowercase() }
             val inline = if (events.isEmpty()) {
                 emptyList()
             } else {
                 HistoryBundles.split(chat, events, HistoryBundles.inlineMaxPlaintext(suite))
             }
+            val selectedInline = inline.takeLast(MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES)
+            val inlineContents = ArrayList<String>(selectedInline.size)
+            val inlinePlaintexts = ArrayList<String>(selectedInline.size)
+            for (plaintext in selectedInline) {
+                val (key, ciphertext) = HistoryBundles.encrypt(plaintext.encodeToByteArray())
+                val sealed = HistoryDelivery.seal(
+                    historyKey,
+                    ownSlot,
+                    owed.slot,
+                    chat,
+                    key,
+                    HistoryDelivery.hash(ciphertext),
+                    suite,
+                )
+                val content = HistoryDelivery(ownSlot, owed.slot, chat, sealed, ciphertext, null).content()
+                if (content.encodeToByteArray().size > HistoryDelivery.MAX_CONTENT_BYTES) continue
+                inlineContents += content
+                inlinePlaintexts += plaintext
+            }
+            val inlineHasOmissions = inline.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES ||
+                inlinePlaintexts.size < selectedInline.size ||
+                includedEventIdsOf(inlinePlaintexts, chat, now).size < allInputIds.size
+
             val uploader = groups.historyBlobUploader
-            val outboundEvents = ArrayList<PendingHistoryDelivery>()
+            val bundleContents = ArrayList<String>()
             val truncated: Boolean
-            if (inline.size <= MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES || uploader == null) {
-                truncated = inline.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES
-                for (plaintext in inline.takeLast(MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES)) {
-                    val (key, ciphertext) = HistoryBundles.encrypt(plaintext.encodeToByteArray())
-                    val sealed = HistoryDelivery.seal(
-                        historyKey,
-                        ownSlot,
-                        owed.slot,
-                        chat,
-                        key,
-                        HistoryDelivery.hash(ciphertext),
-                        suite,
-                    )
-                    val content = HistoryDelivery(ownSlot, owed.slot, chat, sealed, ciphertext, null).content()
-                    if (content.encodeToByteArray().size > HistoryDelivery.MAX_CONTENT_BYTES) continue
-                    outboundEvents += buildPendingHistoryDeliveryLocked(deviceGroupId, owed.chat, content, now, relayUrls, expiresAt)
-                }
+            if (!inlineHasOmissions || uploader == null) {
+                truncated = inlineHasOmissions
+                bundleContents += inlineContents
             } else {
                 val blossomBundles = HistoryBundles.split(chat, events, MarmotDeviceGroupManager.BLOSSOM_BUNDLE_MAX_PLAINTEXT)
-                truncated = blossomBundles.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES
-                for (plaintext in blossomBundles.takeLast(MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES)) {
+                val selectedBlossom = blossomBundles.takeLast(MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES)
+                if (selectedBlossom.size > remainingSlots) {
+                    return OwedBuildResult.CapacityDeferred
+                }
+                val blossomPlaintexts = ArrayList<String>(selectedBlossom.size)
+                for (plaintext in selectedBlossom) {
                     val (key, ciphertext) = HistoryBundles.encrypt(plaintext.encodeToByteArray())
                     val hash = HistoryDelivery.hash(ciphertext)
                     val servers = try {
@@ -2739,9 +2762,33 @@ class DeviceGroupRouter(
                         ?.take(HistoryDelivery.MAX_SERVERS)
                     if (servers.isNullOrEmpty()) return OwedBuildResult.Defer
                     val sealed = HistoryDelivery.seal(historyKey, ownSlot, owed.slot, chat, key, hash, suite)
-                    val content = HistoryDelivery(ownSlot, owed.slot, chat, sealed, null, servers).content()
-                    outboundEvents += buildPendingHistoryDeliveryLocked(deviceGroupId, owed.chat, content, now, relayUrls, expiresAt)
+                    bundleContents += HistoryDelivery(ownSlot, owed.slot, chat, sealed, null, servers).content()
+                    blossomPlaintexts += plaintext
                 }
+                truncated = blossomBundles.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES ||
+                    includedEventIdsOf(blossomPlaintexts, chat, now).size < allInputIds.size
+            }
+            if (events.isNotEmpty() && bundleContents.isEmpty()) {
+                logger.w("No exportable deliveries produced for non-empty history of ${owed.chat.take(8)}…; marking incomplete and deferring")
+                deviceStores?.markHistoryIncomplete(owed.chat, true)
+                transientIncompleteHistoryChats += owed.chat.lowercase()
+                return OwedBuildResult.Defer
+            }
+            if (bundleContents.size > remainingSlots) {
+                return OwedBuildResult.CapacityDeferred
+            }
+            val rumors = bundleContents.map { content -> buildHistoryDeliveryRumor(content, now) }
+            val estimatedBytes = rumors.sumOf { rumor ->
+                estimatePendingHistoryDeliveryBytes(
+                    appPayloadBytes = MarmotAppEvent.fromEvent(rumor).encodeToPayload().size,
+                    relayUrls = relayUrls,
+                )
+            }
+            if (estimatedBytes > remainingBytes) {
+                return OwedBuildResult.CapacityDeferred
+            }
+            val outboundEvents = rumors.map { rumor ->
+                buildPendingHistoryDeliveryLocked(deviceGroupId, owed.chat, rumor, relayUrls, expiresAt)
             }
             OwedBuildResult.Ready(deliveries = outboundEvents, truncated = truncated)
         } catch (e: CancellationException) {
@@ -2752,6 +2799,45 @@ class DeviceGroupRouter(
             logger.w("Building owed history for ${owed.chat.take(8)}… failed; leaving owed intact: ${t.message}", t)
             OwedBuildResult.Defer
         }
+    }
+
+    private fun includedEventIdsOf(
+        plaintexts: List<String>,
+        chatMlsGroupId: HexKey,
+        now: Long,
+    ): Set<String> {
+        val ids = HashSet<String>()
+        for (plaintext in plaintexts) {
+            val parsed = HistoryBundles.parse(plaintext, chatMlsGroupId, now) ?: continue
+            parsed.events.forEach { item -> ids += item.event.id.lowercase() }
+        }
+        return ids
+    }
+
+    private fun buildHistoryDeliveryRumor(content: String, now: Long): Event {
+        val pubKey = manager.signer.pubKey.lowercase()
+        val id = EventHasher.hashId(pubKey, now, HistoryDelivery.KIND, emptyArray(), content)
+        return Event(
+            id = id,
+            pubKey = pubKey,
+            createdAt = now,
+            kind = HistoryDelivery.KIND,
+            tags = emptyArray(),
+            content = content,
+            sig = "",
+        )
+    }
+
+    private fun estimatePendingHistoryDeliveryBytes(
+        appPayloadBytes: Int,
+        relayUrls: List<String>,
+    ): Long {
+        val mlsBound = appPayloadBytes.toLong() + 2048L
+        val nip44PaddedBound = mlsBound + maxOf(32L, mlsBound / 4L)
+        val base64Bound = ((nip44PaddedBound + 99L + 2L) / 3L) * 4L
+        val outerEventJsonBound = base64Bound + 512L
+        val relayBytes = relayUrls.sumOf { 2L + it.encodeToByteArray().size.toLong() }
+        return 150L + relayBytes + outerEventJsonBound
     }
 
     private suspend fun attachmentKeysOfLocked(
@@ -2774,22 +2860,10 @@ class DeviceGroupRouter(
     private suspend fun buildPendingHistoryDeliveryLocked(
         deviceGroupId: HexKey,
         chatNostrGroupId: HexKey,
-        content: String,
-        now: Long,
+        rumor: Event,
         relayUrls: List<String>,
         expiresAt: Long,
     ): PendingHistoryDelivery {
-        val pubKey = manager.signer.pubKey.lowercase()
-        val id = EventHasher.hashId(pubKey, now, HistoryDelivery.KIND, emptyArray(), content)
-        val rumor = Event(
-            id = id,
-            pubKey = pubKey,
-            createdAt = now,
-            kind = HistoryDelivery.KIND,
-            tags = emptyArray(),
-            content = content,
-            sig = "",
-        )
         val outbound = manager.buildGroupMessage(deviceGroupId, rumor)
         return PendingHistoryDelivery(
             eventId = outbound.signedEvent.id,
@@ -2900,7 +2974,17 @@ class DeviceGroupRouter(
                 break
             }
 
-            when (val built = buildDeliveriesForOwedLocked(owed, roster, now, relayUrls, expiresAt)) {
+            when (
+                val built = buildDeliveriesForOwedLocked(
+                    owed = owed,
+                    roster = roster,
+                    now = now,
+                    relayUrls = relayUrls,
+                    expiresAt = expiresAt,
+                    remainingSlots = remainingSlots,
+                    remainingBytes = remainingBytes,
+                )
+            ) {
                 OwedBuildResult.Drop -> {
                     try {
                         stores.commitOwedHistoryDeliveriesAtomically(owed, emptyList())
@@ -2916,6 +3000,10 @@ class DeviceGroupRouter(
                 }
                 OwedBuildResult.Defer -> {
                     hadTransientError = true
+                }
+                OwedBuildResult.CapacityDeferred -> {
+                    logger.w("Remaining pending history queue capacity (slots=$remainingSlots, bytes=$remainingBytes) cannot fit ${owed.chat.take(8)}…; deferring without advancing MLS ratchet")
+                    break
                 }
                 is OwedBuildResult.Ready -> {
                     val encodedBytes = stores.estimatePendingHistoryDeliveriesBytes(built.deliveries)
@@ -3101,11 +3189,11 @@ class DeviceGroupRouter(
             try {
                 check(engine.isActive) { "The profile's Marmot engine has been retired" }
                 engine.beforeHistoryImportHookForTest?.invoke(nostrId, bundle.events.map { it.event })
-                MarmotHistoryImporter.importBatch(
+                MarmotHistoryImporter.importHistoryEventsBatch(
                     database = database,
                     ownerPublicKey = manager.signer.pubKey,
                     nostrGroupId = nostrId,
-                    events = bundle.events.map { it.event },
+                    historyEvents = bundle.events,
                     importedAt = Instant.fromEpochSeconds(now),
                     retentionSeconds = manager.groupManager.getGroup(nostrId)?.retentionSeconds(),
                 )
@@ -3120,6 +3208,12 @@ class DeviceGroupRouter(
             }
             bundle.events.forEach { item ->
                 manager.persistDecryptedMessage(nostrId, item.event.toJson(), item.epoch)
+                val itemRetention = item.retention
+                if (itemRetention != null && itemRetention > 0L) {
+                    val expiry = item.event.createdAt + itemRetention
+                    strictHistoryStore?.recordExpiry(nostrId, item.event.id, expiry)
+                        ?: stores.recordHistoryEventMeta(nostrId, item.event.id, expiresAt = expiry)
+                }
             }
             val newAttachmentKeys = bundle.events.flatMap { item ->
                 item.keys.map { k -> DeviceGroupWork.AttachmentKey(nostrId, k.ciphertextSha256, k.fileKey) }

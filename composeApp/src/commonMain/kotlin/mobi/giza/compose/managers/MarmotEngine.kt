@@ -215,17 +215,17 @@ class MarmotEngine(
                     deviceGroupRouter?.scheduleOutboxRetry()
                 }
             }
-            deviceGroups.beforeHistoryImport = { nostrGroupId, events ->
+            deviceGroups.beforeHistoryImportEvents = { nostrGroupId, historyEvents ->
                 check(active) { "The profile's Marmot engine has been retired" }
-                beforeHistoryImportHookForTest?.invoke(nostrGroupId, events)
+                beforeHistoryImportHookForTest?.invoke(nostrGroupId, historyEvents.map { it.event })
                 val importedAt = Instant.fromEpochSeconds(
                     initializedRouter?.currentClockSeconds() ?: TimeUtils.now(),
                 )
-                MarmotHistoryImporter.importBatch(
+                MarmotHistoryImporter.importHistoryEventsBatch(
                     database = database,
                     ownerPublicKey = manager.signer.pubKey,
                     nostrGroupId = nostrGroupId,
-                    events = events,
+                    historyEvents = historyEvents,
                     importedAt = importedAt,
                     retentionSeconds = groupManager.getGroup(nostrGroupId)?.retentionSeconds(),
                 )

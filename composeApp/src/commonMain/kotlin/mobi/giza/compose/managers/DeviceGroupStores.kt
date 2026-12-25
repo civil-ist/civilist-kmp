@@ -156,6 +156,7 @@ class DeviceGroupStores(
     @kotlin.concurrent.Volatile
     private var workScrubbedUntilRelink: Boolean = false
     private val consumedOwedInProcess = linkedSetOf<DeviceGroupWork.OwedHistory>()
+    private val pendingEvictedKeptDeliveries = linkedMapOf<String, DeviceGroupWork.KeptDelivery>()
     private val retainedOverflowAttachmentKeys = linkedMapOf<Pair<String, String>, DeviceGroupWork.AttachmentKey>()
     private val scrubbedPreUnlinkOwed = linkedSetOf<DeviceGroupWork.OwedHistory>()
     private val scrubbedPreUnlinkKeptHashes = linkedSetOf<String>()
@@ -163,6 +164,7 @@ class DeviceGroupStores(
     internal var maxHistoryMetaEntriesForTest: Int = MAX_HISTORY_META_ENTRIES
     internal var resolveOutboxRelaysForGroup: (suspend (String) -> List<String>)? = null
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
+    internal var beforeHistoryMetaWriteHookForTest: (suspend () -> Unit)? = null
     internal var beforeWorkSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
     internal var beforeAtomicDeliveryCommitHookForTest: (() -> Unit)? = null
@@ -379,9 +381,26 @@ class DeviceGroupStores(
                 database.withMonotonicStateAdvance {
                     persistWorkWithOverflowLocked(work)
                 }
+                workStateLock.withLock {
+                    pendingEvictedKeptDeliveries.clear()
+                }
                 pendingFailedWorkSave = null
                 lastWorkSaveFailure = null
             } catch (t: Throwable) {
+                val previousPending = pendingFailedWorkSave
+                if (previousPending != null && previousPending.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES &&
+                    work.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES
+                ) {
+                    val incomingHashes = work.kept.mapTo(HashSet()) { it.hash.toHexKey() }
+                    workStateLock.withLock {
+                        previousPending.kept.forEach { entry ->
+                            val hashHex = entry.hash.toHexKey()
+                            if (hashHex !in incomingHashes && hashHex !in scrubbedPreUnlinkKeptHashes) {
+                                pendingEvictedKeptDeliveries[hashHex] = entry
+                            }
+                        }
+                    }
+                }
                 pendingFailedWorkSave = work
                 lastWorkSaveFailure = t
                 throw t
@@ -416,6 +435,9 @@ class DeviceGroupStores(
         beforeWorkSaveHookForTest?.invoke()
         database.withMonotonicStateAdvance {
             persistWorkWithOverflowLocked(failedWork)
+        }
+        workStateLock.withLock {
+            pendingEvictedKeptDeliveries.clear()
         }
         pendingFailedWorkSave = null
         lastWorkSaveFailure = null
@@ -555,31 +577,61 @@ class DeviceGroupStores(
 
         val existingWork = blobDao.get(owner, WORK)?.bytes?.let { DeviceGroupWork.decode(it) }
         val previousKept = existingWork?.kept.orEmpty()
-        if (
-            previousKept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES &&
-            effectiveWork.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES
-        ) {
-            val retainedHashes = effectiveWork.kept.mapTo(HashSet()) { it.hash.toHexKey() }
-            val evicted = previousKept.filter { it.hash.toHexKey() !in retainedHashes }
-            if (evicted.isNotEmpty()) {
-                val existingOverflow = blobDao.getByNameRange(
-                    owner,
-                    KEPT_HISTORY_OVERFLOW_PREFIX,
-                    KEPT_HISTORY_OVERFLOW_PREFIX_END,
+        val retainedHashes = effectiveWork.kept.mapTo(HashSet()) { it.hash.toHexKey() }
+        val failedCapKept = pendingFailedWorkSave?.kept
+            ?.takeIf { it.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES }
+        val evictedByHash = LinkedHashMap<String, DeviceGroupWork.KeptDelivery>()
+        workStateLock.withLock {
+            pendingEvictedKeptDeliveries.forEach { (hashHex, entry) ->
+                if (hashHex !in retainedHashes && hashHex !in preUnlinkKept) {
+                    evictedByHash[hashHex] = entry
+                }
+            }
+        }
+        if (previousKept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES) {
+            if (effectiveWork.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES) {
+                previousKept.forEach { entry ->
+                    val hashHex = entry.hash.toHexKey()
+                    if (hashHex !in retainedHashes && hashHex !in preUnlinkKept) {
+                        evictedByHash[hashHex] = entry
+                    }
+                }
+            } else if (failedCapKept != null) {
+                val failedHashes = failedCapKept.mapTo(HashSet()) { it.hash.toHexKey() }
+                previousKept.forEach { entry ->
+                    val hashHex = entry.hash.toHexKey()
+                    if (hashHex !in failedHashes && hashHex !in retainedHashes && hashHex !in preUnlinkKept) {
+                        evictedByHash[hashHex] = entry
+                    }
+                }
+            }
+        }
+        if (failedCapKept != null && effectiveWork.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES) {
+            failedCapKept.forEach { entry ->
+                val hashHex = entry.hash.toHexKey()
+                if (hashHex !in retainedHashes && hashHex !in preUnlinkKept) {
+                    evictedByHash[hashHex] = entry
+                }
+            }
+        }
+        if (evictedByHash.isNotEmpty()) {
+            val existingOverflow = blobDao.getByNameRange(
+                owner,
+                KEPT_HISTORY_OVERFLOW_PREFIX,
+                KEPT_HISTORY_OVERFLOW_PREFIX_END,
+            )
+            val existingNames = existingOverflow.mapTo(HashSet()) { it.name }
+            val newEntries = evictedByHash.values.mapNotNull { entry ->
+                val name = keptHistoryOverflowBlobName(entry.hash.toHexKey())
+                if (name in existingNames) null else (name to encodeKeptHistoryOverflowEntry(entry))
+            }
+            if (existingNames.size + newEntries.size > MAX_KEPT_HISTORY_OVERFLOW) {
+                throw PendingHistoryCapacityException(
+                    "Kept history overflow reached capacity ($MAX_KEPT_HISTORY_OVERFLOW)",
                 )
-                val existingNames = existingOverflow.mapTo(HashSet()) { it.name }
-                val newEntries = evicted.mapNotNull { entry ->
-                    val name = keptHistoryOverflowBlobName(entry.hash.toHexKey())
-                    if (name in existingNames) null else (name to encodeKeptHistoryOverflowEntry(entry))
-                }
-                if (existingNames.size + newEntries.size > MAX_KEPT_HISTORY_OVERFLOW) {
-                    throw PendingHistoryCapacityException(
-                        "Kept history overflow reached capacity ($MAX_KEPT_HISTORY_OVERFLOW)",
-                    )
-                }
-                newEntries.forEach { (name, bytes) ->
-                    blobDao.upsert(MarmotDeviceGroupBlob(owner, name, bytes))
-                }
+            }
+            newEntries.forEach { (name, bytes) ->
+                blobDao.upsert(MarmotDeviceGroupBlob(owner, name, bytes))
             }
         }
         blobDao.upsert(MarmotDeviceGroupBlob(owner, WORK, effectiveWork.encode()))
@@ -748,46 +800,62 @@ class DeviceGroupStores(
     ) {
         if (epoch == null && expiresAt == null) return
         checkActive()
-        val normalizedGroupId = nostrGroupId.lowercase()
-        val normalizedEventId = eventId.lowercase()
         // Serialize strictly on Room's SQLite writer connection (no separate mutex) so live
         // Room `@Transaction` callers and background history sync can never ABBA-deadlock.
         withRoomWriterSerialization {
-            checkActive()
-            val current = loadHistoryGroupMeta(normalizedGroupId)
-            val maxEntries = maxHistoryMetaEntriesForTest.coerceIn(1, MAX_HISTORY_META_ENTRIES)
-            var evicted = false
-            val nextEpochs = if (epoch != null) {
-                val updated = LinkedHashMap(current.epochs)
-                updated.remove(normalizedEventId)
-                updated[normalizedEventId] = epoch
-                val trimmed = trimBoundedMap(updated, maxEntries)
-                if (trimmed.second) evicted = true
-                trimmed.first
-            } else {
-                current.epochs
-            }
-            val nextExpiries = if (expiresAt != null) {
-                val updated = LinkedHashMap(current.expiries)
-                updated.remove(normalizedEventId)
-                updated[normalizedEventId] = expiresAt
-                val trimmed = trimBoundedMap(updated, maxEntries)
-                if (trimmed.second) evicted = true
-                trimmed.first
-            } else {
-                current.expiries
-            }
-            val nextMetaEvicted = current.metaEvicted || evicted
-            if (nextEpochs == current.epochs && nextExpiries == current.expiries && nextMetaEvicted == current.metaEvicted) {
-                return@withRoomWriterSerialization
-            }
-            val encoded = encodeHistoryGroupMeta(
-                current.copy(epochs = nextEpochs, expiries = nextExpiries, metaEvicted = nextMetaEvicted),
-            )
-            database.marmotDeviceGroupBlobDao().upsert(
-                MarmotDeviceGroupBlob(owner, historyMetaBlobName(normalizedGroupId), encoded),
+            recordHistoryEventMetaInTx(
+                nostrGroupId = nostrGroupId,
+                eventId = eventId,
+                epoch = epoch,
+                expiresAt = expiresAt,
             )
         }
+    }
+
+    internal suspend fun recordHistoryEventMetaInTx(
+        nostrGroupId: String,
+        eventId: String,
+        epoch: Long? = null,
+        expiresAt: Long? = null,
+    ) {
+        if (epoch == null && expiresAt == null) return
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        val normalizedEventId = eventId.lowercase()
+        val current = loadHistoryGroupMeta(normalizedGroupId)
+        val maxEntries = maxHistoryMetaEntriesForTest.coerceIn(1, MAX_HISTORY_META_ENTRIES)
+        var evicted = false
+        val nextEpochs = if (epoch != null) {
+            val updated = LinkedHashMap(current.epochs)
+            updated.remove(normalizedEventId)
+            updated[normalizedEventId] = epoch
+            val trimmed = trimBoundedMap(updated, maxEntries)
+            if (trimmed.second) evicted = true
+            trimmed.first
+        } else {
+            current.epochs
+        }
+        val nextExpiries = if (expiresAt != null) {
+            val updated = LinkedHashMap(current.expiries)
+            updated.remove(normalizedEventId)
+            updated[normalizedEventId] = expiresAt
+            val trimmed = trimBoundedMap(updated, maxEntries)
+            if (trimmed.second) evicted = true
+            trimmed.first
+        } else {
+            current.expiries
+        }
+        val nextMetaEvicted = current.metaEvicted || evicted
+        if (nextEpochs == current.epochs && nextExpiries == current.expiries && nextMetaEvicted == current.metaEvicted) {
+            return
+        }
+        beforeHistoryMetaWriteHookForTest?.invoke()
+        val encoded = encodeHistoryGroupMeta(
+            current.copy(epochs = nextEpochs, expiries = nextExpiries, metaEvicted = nextMetaEvicted),
+        )
+        database.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(owner, historyMetaBlobName(normalizedGroupId), encoded),
+        )
     }
 
     suspend fun markHistoryIncomplete(nostrGroupId: String, incomplete: Boolean) {
@@ -807,26 +875,32 @@ class DeviceGroupStores(
     suspend fun removeHistoryEventMeta(nostrGroupId: String, eventIds: Set<String>) {
         if (eventIds.isEmpty()) return
         checkActive()
-        val normalizedGroupId = nostrGroupId.lowercase()
-        val normalizedIds = eventIds.mapTo(HashSet()) { it.lowercase() }
         database.withMonotonicStateAdvance(
             requireVerifiedScrubBeforeFinalize = true,
             allowDeferredScrubInOuterTx = true,
         ) {
-            checkActive()
-            val current = loadHistoryGroupMeta(normalizedGroupId)
-            val nextEpochs = current.epochs.filterKeys { it !in normalizedIds }
-            val nextExpiries = current.expiries.filterKeys { it !in normalizedIds }
-            if (nextEpochs.size == current.epochs.size && nextExpiries.size == current.expiries.size) {
-                return@withMonotonicStateAdvance
-            }
-            val blobName = historyMetaBlobName(normalizedGroupId)
-            if (nextEpochs.isEmpty() && nextExpiries.isEmpty() && !current.incomplete) {
-                database.marmotDeviceGroupBlobDao().delete(owner, blobName)
-            } else {
-                val encoded = encodeHistoryGroupMeta(current.copy(epochs = nextEpochs, expiries = nextExpiries))
-                database.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, blobName, encoded))
-            }
+            removeHistoryEventMetaInTx(nostrGroupId, eventIds)
+        }
+    }
+
+    internal suspend fun removeHistoryEventMetaInTx(nostrGroupId: String, eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        val normalizedIds = eventIds.mapTo(HashSet()) { it.lowercase() }
+        val current = loadHistoryGroupMeta(normalizedGroupId)
+        val nextEpochs = current.epochs.filterKeys { it !in normalizedIds }
+        val nextExpiries = current.expiries.filterKeys { it !in normalizedIds }
+        if (nextEpochs.size == current.epochs.size && nextExpiries.size == current.expiries.size) {
+            return
+        }
+        beforeHistoryMetaWriteHookForTest?.invoke()
+        val blobName = historyMetaBlobName(normalizedGroupId)
+        if (nextEpochs.isEmpty() && nextExpiries.isEmpty() && !current.incomplete) {
+            database.marmotDeviceGroupBlobDao().delete(owner, blobName)
+        } else {
+            val encoded = encodeHistoryGroupMeta(current.copy(epochs = nextEpochs, expiries = nextExpiries))
+            database.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, blobName, encoded))
         }
     }
 
@@ -880,6 +954,7 @@ class DeviceGroupStores(
                 scrubbedPreUnlinkOwed += consumedOwedInProcess
                 scrubbedPreUnlinkAttachmentKeys += retainedOverflowAttachmentKeys.keys
                 consumedOwedInProcess.clear()
+                pendingEvictedKeptDeliveries.clear()
                 retainedOverflowAttachmentKeys.clear()
             }
             workScrubbedUntilRelink = true

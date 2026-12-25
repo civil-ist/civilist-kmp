@@ -39,6 +39,7 @@ import mobi.giza.compose.managers.retentionSeconds
 import mobi.giza.compose.network.relays.EventPublishTransport
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.security.DatabaseStateRollbackException
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
@@ -319,7 +320,7 @@ class MediaRuntime(
                         ciphertextSha256 = attachment.ciphertextSha256,
                     )
                 }.onFailure {
-                    if (it is CancellationException) throw it
+                    if (it is CancellationException || it is DatabaseStateRollbackException) throw it
                 }.getOrNull()
                 FetchContext(
                     sender = sender,

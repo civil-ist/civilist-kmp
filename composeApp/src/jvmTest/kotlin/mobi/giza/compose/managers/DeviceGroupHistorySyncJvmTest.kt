@@ -69,10 +69,13 @@ import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
+import mobi.giza.compose.nostr.LinkPreviews
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.media.AttachmentCrypto
 import mobi.giza.compose.nostr.media.AttachmentFetcher
 import mobi.giza.compose.nostr.media.AttachmentKeys
+import mobi.giza.compose.nostr.media.AttachmentSweeper
 import mobi.giza.compose.nostr.media.FetchContext
 import mobi.giza.compose.nostr.media.MediaLocators
 import mobi.giza.compose.nostr.media.TorrentSeeder
@@ -1033,12 +1036,12 @@ class DeviceGroupHistorySyncJvmTest {
         assertEquals(stillFresh.id, stored.marmotInnerEventId)
         assertEquals(Instant.fromEpochSeconds(stillFresh.createdAt + 300L), stored.expiresAt)
 
-        // Retired engine must fail closed if beforeHistoryImport is invoked.
+        // Retired engine must fail closed if beforeHistoryImportEvents is invoked.
         dev.engine.awaitDrained()
-        val hook = requireNotNull(dev.groups.beforeHistoryImport)
+        val hook = requireNotNull(dev.groups.beforeHistoryImportEvents)
         val lateMsg = buildRumor(peerPub, ChatEvent.KIND, "Late after retirement", now - 10)
         assertFailsWith<IllegalStateException> {
-            hook(chatId, listOf(lateMsg))
+            hook(chatId, listOf(HistoryEvent(lateMsg, epoch = 1L, retention = 0L)))
         }
         assertEquals(1, dev.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).size)
     }
@@ -1874,5 +1877,572 @@ class DeviceGroupHistorySyncJvmTest {
 
         a.closeDb()
         b.closeDb()
+    }
+
+    @Test
+    fun transientReadFaultInExportBuildDefersAndRetainsOwedHistoryUntilRetry() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "4e".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Read Fault Room")
+        joinReceiverToChat(a, b, chatId)
+
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must survive export read fault", now - 30)
+        seedWireMessage(a, chatId, msg, epoch = 1L)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+
+        // Inject a transient storage read failure during export build -> owed MUST remain durable!
+        a.router.beforeLoadHistoryForExportHookForTest = { error("Simulated transient Room/blob read failure") }
+        val status1 = a.router.syncHistory()
+        assertTrue(status1.hasRecoveryError, "Transient export read error must surface recovery error")
+        assertEquals(1, a.stores.work.load()?.owed?.size, "Transient export read error must never drop owed history")
+        assertTrue(a.acked.filterIsInstance<GroupEvent>().isEmpty())
+
+        // Clearing the read fault lets retry build, send, and import cleanly.
+        a.router.beforeLoadHistoryForExportHookForTest = null
+        val status2 = a.router.syncHistory()
+        assertFalse(status2.hasRecoveryError)
+        assertTrue(a.stores.work.load()?.owed.orEmpty().isEmpty())
+        val delivered = a.acked.filterIsInstance<GroupEvent>()
+        assertEquals(1, delivered.size)
+        delivered.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+        assertEquals(listOf(msg.content), b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).map { it.chatMessage.content })
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun outboundCapacityShortfallDefersWithoutAdvancingDeviceGroupMlsRatchet() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "4f".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Ratchet Guard Room")
+        joinReceiverToChat(a, b, chatId)
+
+        // Seed 10 x 4KB messages (~40KB) so inline HistoryBundles.split produces >= 2 bundles (fits under 8-bundle cap).
+        val largePayload = "r".repeat(4_000)
+        val seededIds = ArrayList<HexKey>(10)
+        for (i in 0 until 10) {
+            val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "ratchet-msg-$i-$largePayload", now - 200 + i)
+            seedWireMessage(a, chatId, msg, epoch = 1L)
+            seededIds += msg.id
+        }
+
+        // Fill 255 of 256 pending delivery slots so remainingSlots == 1 (< >=2 bundles required).
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val fillerDeliveries = (0 until DeviceGroupStores.MAX_PENDING_HISTORY_DELIVERIES - 1).map { idx ->
+            val fillerEvent = buildRumor(
+                pubKey = a.owner,
+                kind = 445,
+                content = "filler-$idx",
+                createdAt = now,
+                tags = arrayOf(arrayOf("h", deviceGroupId)),
+            )
+            PendingHistoryDelivery(
+                eventId = fillerEvent.id,
+                chatNostrGroupId = chatId,
+                relays = emptyList(),
+                expiresAt = now + 3600L,
+                eventJson = Event(
+                    id = fillerEvent.id,
+                    pubKey = fillerEvent.pubKey,
+                    createdAt = fillerEvent.createdAt,
+                    kind = fillerEvent.kind,
+                    tags = fillerEvent.tags,
+                    content = fillerEvent.content,
+                    sig = "0".repeat(128),
+                ).toJson(),
+            )
+        }
+        a.stores.savePendingHistoryDeliveries(fillerDeliveries)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+
+        val mlsStateBefore = requireNotNull(a.stores.mls.load(deviceGroupId))
+        a.allowAck = false
+        val statusDeferred = a.router.syncHistory()
+        val mlsStateAfter = requireNotNull(a.stores.mls.load(deviceGroupId))
+
+        assertContentEquals(
+            mlsStateBefore,
+            mlsStateAfter,
+            "Capacity deferral must check slot/byte budget BEFORE advancing the device-group MLS ratchet",
+        )
+        assertEquals(DeviceGroupStores.MAX_PENDING_HISTORY_DELIVERIES - 1, a.stores.loadPendingHistoryDeliveries().size)
+        assertEquals(1, a.stores.work.load()?.owed?.size)
+        assertEquals(1, statusDeferred.owedHistoryCount)
+
+        // Remove the dummy pending entries, re-sync, and verify B decrypts all real bundles + subsequent device-group traffic.
+        fillerDeliveries.forEach { a.stores.removePendingHistoryDelivery(it.eventId) }
+        a.allowAck = true
+        a.router.syncHistory()
+        val realDeliveries = a.acked.filterIsInstance<GroupEvent>()
+        assertTrue(realDeliveries.size >= 2, "Expected >=2 bundles for 40KB history")
+        realDeliveries.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+        val importedIds = b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).mapNotNull { it.chatMessage.marmotInnerEventId }.toSet()
+        assertEquals(seededIds.toSet(), importedIds)
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun importedHistoricalAttachmentsExpireAndStopSeedingViaAttachmentSweeper() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "50".repeat(32)
+        val device = HistoryDevice(account, now = now)
+        createCurrentProfileRoom(device, chatId, "Attachment Sweep Room")
+        ensureProfile(device.db, peer.pubKey.toHexKey())
+
+        fun buildMediaMessage(content: String, createdAt: Long, fillByte: Byte, extraTags: Array<Array<String>> = emptyArray()): Event {
+            val bytes = ByteArray(512) { fillByte }
+            val enc = AttachmentCrypto.encryptForGroup(bytes, ByteArray(32) { fillByte }, "image/jpeg", "$content.jpg")
+            val torrent = Torrents.build(enc.ciphertext, enc.ciphertextSha256)
+            val imeta = enc.imetaTag(MediaLocators.forSending(torrent.infoHash, "https://blossom.example/${enc.ciphertextSha256.toHexKey()}"))
+            return buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, content, createdAt, tags = arrayOf(imeta) + extraTags)
+        }
+
+        val expiringMsg = buildMediaMessage(
+            content = "expiring-history-media",
+            createdAt = now - 50,
+            fillByte = 0x11,
+            extraTags = arrayOf(arrayOf("expiration", (now + 10L).toString())),
+        )
+        val seedingMsg = buildMediaMessage(
+            content = "seeding-history-media",
+            createdAt = now - 40,
+            fillByte = 0x22,
+        )
+        val outcome = MarmotHistoryImporter.importBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            events = listOf(expiringMsg, seedingMsg),
+            importedAt = Instant.fromEpochSeconds(now),
+        )
+        assertEquals(2, outcome.importedMessages)
+
+        // Simulate fetched/seeding historical rows + add one genuinely unsent queued outbound attachment (viewedAt = null).
+        val expAtt = device.db.chatAttachmentDao().getByMessage(expiringMsg.id).single()
+        val seedAtt = device.db.chatAttachmentDao().getByMessage(seedingMsg.id).single()
+        device.db.chatAttachmentDao().upsert(
+            expAtt.copy(localPath = "/media/files/exp", state = ChatAttachment.State.AVAILABLE, seedingEndsAt = Instant.fromEpochSeconds(now + 10L)),
+        )
+        device.db.chatAttachmentDao().upsert(
+            seedAtt.copy(localPath = "/media/files/seed", state = ChatAttachment.State.AVAILABLE, seedingEndsAt = Instant.fromEpochSeconds(now + 5L)),
+        )
+
+        val unsentOutboundMsg = buildMediaMessage("unsent-outbound", createdAt = now - 5, fillByte = 0x33)
+        device.db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = unsentOutboundMsg.id,
+                publicKey = device.owner,
+                chatRoomId = chatId,
+                kind = ChatEvent.KIND,
+                tags = unsentOutboundMsg.tags,
+                content = unsentOutboundMsg.content,
+                marmotGroupEventId = null,
+                createdAt = Instant.fromEpochSeconds(now - 5),
+                viewedAt = null,
+            ),
+        )
+        val unsentAtt = mobi.giza.compose.nostr.media.AttachmentRecords.fromGroupMessage(
+            messageEventId = unsentOutboundMsg.id,
+            chatRoomId = chatId,
+            tags = unsentOutboundMsg.tags,
+            epoch = 1L,
+            sentAt = Instant.fromEpochSeconds(now - 5),
+            messageExpiresAt = Instant.fromEpochSeconds(now + 5L),
+        ).single().copy(isOwn = true, seedingEndsAt = Instant.fromEpochSeconds(now + 5L))
+        device.db.chatAttachmentDao().upsert(unsentAtt)
+
+        val deletedFiles = mutableListOf<String>()
+        val stoppedTorrents = mutableListOf<String>()
+        val sweeper = AttachmentSweeper(
+            attachments = device.db.chatAttachmentDao(),
+            directory = "/media",
+            deleteFile = { deletedFiles += it },
+            deleteBlossom = { _, _, _ -> true },
+            stopTorrent = { stoppedTorrents += it },
+            cleanups = device.db.mediaCleanupDao(),
+        )
+        val swept = sweeper.sweep(Instant.fromEpochSeconds(now + 20L))
+
+        assertEquals(1, swept.expired, "Expired imported historical attachment must be swept, not treated as UNSENT")
+        assertEquals(1, swept.stoppedSeeding, "Seeding-ended imported historical attachment must stop seeding, not treated as UNSENT")
+        assertTrue(device.db.chatAttachmentDao().getByMessage(expiringMsg.id).isEmpty())
+        val updatedSeedAtt = device.db.chatAttachmentDao().getByMessage(seedingMsg.id).single()
+        assertNull(updatedSeedAtt.seedingEndsAt)
+        assertEquals("/media/files/seed", updatedSeedAtt.localPath)
+        assertTrue(deletedFiles.containsAll(listOf("/media/${expAtt.ciphertextSha256}", "/media/files/exp", "/media/${seedAtt.ciphertextSha256}")))
+        assertEquals(2, stoppedTorrents.size)
+        // Genuinely unsent queued outbound attachment remains protected as UNSENT.
+        assertEquals(1, device.db.chatAttachmentDao().getByMessage(unsentOutboundMsg.id).size)
+
+        device.closeDb()
+    }
+
+    @Test
+    fun disablingLinkPreviewsPreservesOwnImportedHistoricalMessagesAndDependents() = runBlocking<Unit> {
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "51".repeat(32)
+        val device = HistoryDevice(account, now = now)
+        createCurrentProfileRoom(device, chatId, "Link Preview History Room")
+
+        val previewTag = arrayOf(LinkPreviews.TAG, "https://example.com/article", "Title", "Description")
+        val ownHistMsg = buildRumor(device.owner, ChatEvent.KIND, "https://example.com/article", now - 100, tags = arrayOf(previewTag))
+        val ownHistReply = buildRumor(device.owner, ChatEvent.KIND, "reply to own history", now - 90, tags = arrayOf(arrayOf("e", ownHistMsg.id, "", "reply")))
+        val ownHistReaction = buildRumor(device.owner, ReactionEvent.KIND, "👍", now - 80, tags = arrayOf(arrayOf("e", ownHistMsg.id)))
+        MarmotHistoryImporter.importBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            events = listOf(ownHistMsg, ownHistReply, ownHistReaction),
+            importedAt = Instant.fromEpochSeconds(now),
+        )
+
+        // Add one genuinely queued unsent own message with a link-preview tag to verify queued stripping still works.
+        val queuedUnsent = buildRumor(device.owner, ChatEvent.KIND, "https://example.com/queued", now - 10, tags = arrayOf(previewTag))
+        device.db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = queuedUnsent.id,
+                publicKey = device.owner,
+                chatRoomId = chatId,
+                kind = ChatEvent.KIND,
+                tags = queuedUnsent.tags,
+                content = queuedUnsent.content,
+                marmotGroupEventId = null,
+                createdAt = Instant.fromEpochSeconds(now - 10),
+                viewedAt = null,
+            ),
+        )
+        device.db.chatMessageDao().upsert(
+            ChatMessage(
+                senderPublicKey = device.owner,
+                isUserMessage = true,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = null,
+                marmotInnerEventId = queuedUnsent.id,
+                chatRoomId = chatId,
+                content = queuedUnsent.content,
+                messageType = ChatMessage.TYPE_MESSAGE,
+                createdAt = Instant.fromEpochSeconds(now - 10),
+                viewedAt = null,
+            ),
+        )
+
+        val settingsStore = LinkPreviewSettingsStore(device.db)
+        settingsStore.setGenerate(device.owner, false)
+
+        // Own imported historical message + dependents MUST remain intact with original IDs and tags.
+        val preservedInner = requireNotNull(device.db.marmotInnerEventDao().getById(ownHistMsg.id))
+        assertTrue(LinkPreviewSettingsStore.hasPreviewTag(preservedInner.tags))
+        assertNotNull(device.db.marmotInnerEventDao().getById(ownHistReply.id))
+        assertNotNull(device.db.marmotInnerEventDao().getById(ownHistReaction.id))
+        val preservedMsg = requireNotNull(device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, ownHistMsg.id))
+        assertEquals(ownHistMsg.id, preservedMsg.marmotInnerEventId)
+        val preservedReply = requireNotNull(device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, ownHistReply.id))
+        assertEquals(ownHistMsg.id, preservedReply.replyToEventId)
+        assertEquals(ownHistMsg.id, device.db.chatReactionDao().getByChatRoomId(chatId).single().targetEventId)
+
+        // Calling stripQueuedMarmotInnerEventInTx directly on the imported row must also no-op.
+        settingsStore.stripQueuedMarmotInnerEventInTx(preservedInner)
+        assertNotNull(device.db.marmotInnerEventDao().getById(ownHistMsg.id))
+
+        // Meanwhile the genuinely queued unsent outbound row (`viewedAt == null`) was stripped & rekeyed.
+        assertNull(device.db.marmotInnerEventDao().getById(queuedUnsent.id))
+        val queuedAfter = device.db.marmotInnerEventDao().getByChatRoomAndKinds(chatId, listOf(ChatEvent.KIND))
+            .firstOrNull { it.content == queuedUnsent.content }
+        assertNotNull(queuedAfter)
+        assertFalse(LinkPreviewSettingsStore.hasPreviewTag(queuedAfter.tags))
+
+        device.closeDb()
+    }
+
+    @Test
+    fun oversizedSingleEventReconcilesOmissionsAndDefersZeroDeliveryExport() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "52".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Oversized Reconcile Room")
+        joinReceiverToChat(a, b, chatId)
+
+        val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val suite = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)).cipherSuite
+        val inlineMax = HistoryBundles.inlineMaxPlaintext(suite)
+
+        // Single event exceeding inlineMaxPlaintext cannot fit inline: without Blossom uploader,
+        // export must NEVER delete owed history with 0 deliveries + truncated=false.
+        val oversizedMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Z".repeat(inlineMax + 512), now - 50)
+        seedWireMessage(a, chatId, oversizedMsg, epoch = 1L)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+
+        val statusDeferred = a.router.syncHistory()
+        assertEquals(1, a.stores.work.load()?.owed?.size, "Oversized non-empty history producing 0 inline bundles must defer owed")
+        assertTrue(statusDeferred.hasIncompleteHistory)
+        assertTrue(chatId in statusDeferred.incompleteHistoryChatIds)
+        assertTrue(a.acked.filterIsInstance<GroupEvent>().isEmpty())
+
+        // With Blossom uploader configured, the inline omission triggers Blossom offload and B imports cleanly!
+        val uploaded = mutableMapOf<String, ByteArray>()
+        a.groups.historyBlobUploader = { ciphertext ->
+            val url = "https://blossom.example/${HistoryDelivery.hash(ciphertext).toHexKey()}"
+            uploaded[url] = ciphertext
+            listOf("https://blossom.example")
+        }
+        b.groups.historyBlobFetcher = { blobUrl, _ -> uploaded[blobUrl] }
+
+        val statusOffloaded = a.router.syncHistory()
+        assertTrue(a.stores.work.load()?.owed.orEmpty().isEmpty())
+        assertFalse(statusOffloaded.hasIncompleteHistory)
+        val delivered = a.acked.filterIsInstance<GroupEvent>()
+        assertEquals(1, delivered.size)
+        delivered.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+        assertEquals(listOf(oversizedMsg.content), b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).map { it.chatMessage.content })
+        assertTrue(HistoryBundles.split(chatMlsId, listOf(HistoryEvent(oversizedMsg, epoch = 1L)), inlineMax).isEmpty())
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun wirePerItemRetentionDistinguishesNonExpiringZeroFromDestinationRoomTtl() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "53".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Retention Export Room")
+
+        val permanentMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Confirmed permanent history", now - 200)
+        val expiringMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Explicit TTL history", now - 100)
+        seedWireMessage(a, chatId, permanentMsg, epoch = 1L, expiresAt = null)
+        seedWireMessage(a, chatId, expiringMsg, epoch = 1L, expiresAt = Instant.fromEpochSeconds(now + 400L))
+
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+        a.router.syncHistory()
+
+        val delivered = a.acked.filterIsInstance<GroupEvent>()
+        assertEquals(1, delivered.size)
+
+        // B has not joined chatId yet, so onGroupEvent retains keptDelivery on disk for wire inspection.
+        assertTrue(b.router.onGroupEvent(delivered.single()))
+        val keptDelivery = requireNotNull(b.stores.work.load()?.kept?.singleOrNull())
+        val parsedContent = requireNotNull(HistoryDelivery.parse(keptDelivery.content))
+        val parsedBundle = requireNotNull(
+            HistoryBundles.parse(
+                requireNotNull(HistoryBundles.decrypt(parsedContent.bundle!!, keptDelivery.key)).decodeToString(),
+                parsedContent.chat,
+                now,
+            ),
+        )
+        val permanentWire = parsedBundle.events.first { it.event.id == permanentMsg.id }
+        val expiringWire = parsedBundle.events.first { it.event.id == expiringMsg.id }
+        assertEquals(0L, permanentWire.retention, "Export must encode confirmed non-expiring items as retention=0L")
+        assertEquals(500L, expiringWire.retention)
+
+        // Join B to chatId and verify MarmotHistoryImporter.importHistoryEventsBatch with destination room TTL = 50s
+        // keeps permanentWire non-expiring (expiresAt == null) while preserving expiringWire's wire expiry!
+        joinReceiverToChat(a, b, chatId)
+        val outcome = MarmotHistoryImporter.importHistoryEventsBatch(
+            database = b.db,
+            ownerPublicKey = b.owner,
+            nostrGroupId = chatId,
+            historyEvents = parsedBundle.events,
+            importedAt = Instant.fromEpochSeconds(now),
+            retentionSeconds = 50L,
+        )
+        assertEquals(2, outcome.importedMessages)
+        val importedPerm = requireNotNull(b.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, permanentMsg.id))
+        val importedExp = requireNotNull(b.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, expiringMsg.id))
+        assertNull(importedPerm.expiresAt, "Confirmed wire non-expiring message (retention=0L) must ignore destination room TTL")
+        assertEquals(Instant.fromEpochSeconds(now + 400L), importedExp.expiresAt)
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun removeMessagesCanonicalDeletesMessagesReactionsAttachmentsAndMetaAtomically() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "54".repeat(32)
+        val device = HistoryDevice(account, now = now)
+        createCurrentProfileRoom(device, chatId, "Canonical Remove Room")
+        ensureProfile(device.db, peer.pubKey.toHexKey())
+
+        val enc = AttachmentCrypto.encryptForGroup(ByteArray(256) { 7 }, ByteArray(32) { 7 }, "image/jpeg", "rm.jpg")
+        val torrent = Torrents.build(enc.ciphertext, enc.ciphertextSha256)
+        val imeta = enc.imetaTag(MediaLocators.forSending(torrent.infoHash, "https://blossom.example/${enc.ciphertextSha256.toHexKey()}"))
+        val expiredMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must be removed cleanly", now - 300, tags = arrayOf(imeta))
+        val reactionToRemoved = buildRumor(peer.pubKey.toHexKey(), ReactionEvent.KIND, "🔥", now - 250, tags = arrayOf(arrayOf("e", expiredMsg.id)))
+
+        MarmotHistoryImporter.importBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            events = listOf(expiredMsg, reactionToRemoved),
+            importedAt = Instant.fromEpochSeconds(now - 200),
+        )
+        device.stores.recordHistoryEventMeta(chatId, expiredMsg.id, epoch = 1L, expiresAt = now - 10L)
+
+        // Attach preview/reaction + mark attachment AVAILABLE before removeMessages runs.
+        val att = device.db.chatAttachmentDao().getByMessage(expiredMsg.id).single()
+        device.db.chatAttachmentDao().upsert(att.copy(localPath = "/media/files/rm", state = ChatAttachment.State.AVAILABLE))
+        assertEquals(1, device.db.chatReactionDao().getByChatRoomId(chatId).size)
+
+        device.messageStore.removeMessages(chatId, setOf(expiredMsg.id))
+
+        val innerAfter = requireNotNull(device.db.marmotInnerEventDao().getById(expiredMsg.id))
+        assertNotNull(innerAfter.deletedAt)
+        assertEquals("", innerAfter.content)
+        val msgAfter = requireNotNull(device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, expiredMsg.id))
+        assertNotNull(msgAfter.deletedAt)
+        assertEquals("", msgAfter.content)
+        assertTrue(device.db.chatReactionDao().getByChatRoomId(chatId).isEmpty())
+        assertTrue(device.messageStore.loadMessages(chatId).isEmpty(), "Removed messages must never re-export")
+        assertFalse(expiredMsg.id in device.stores.loadHistoryGroupMeta(chatId).epochs)
+
+        val deletedFiles = mutableListOf<String>()
+        val sweeper = AttachmentSweeper(
+            attachments = device.db.chatAttachmentDao(),
+            directory = "/media",
+            deleteFile = { deletedFiles += it },
+            deleteBlossom = { _, _, _ -> true },
+            stopTorrent = null,
+            cleanups = device.db.mediaCleanupDao(),
+        )
+        val swept = sweeper.sweep(Instant.fromEpochSeconds(now))
+        assertEquals(1, swept.expired, "Attachment for removed historical message must be marked expired and swept")
+        assertTrue(device.db.chatAttachmentDao().getByMessage(expiredMsg.id).isEmpty())
+
+        device.closeDb()
+    }
+
+    @Test
+    fun recordExpiryRollsBackAtomicallyAndPropagatesFailure() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "55".repeat(32)
+        val device = HistoryDevice(account, now = now)
+        createCurrentProfileRoom(device, chatId, "Atomic Meta Room")
+
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Atomic metadata target", now - 30)
+        seedWireMessage(device, chatId, msg, epoch = 1L, expiresAt = null)
+
+        device.stores.beforeHistoryMetaWriteHookForTest = { error("Simulated metadata failure") }
+        assertFailsWith<IllegalStateException> {
+            device.messageStore.recordExpiry(chatId, msg.id, now + 120L)
+        }
+        assertNull(
+            device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, msg.id)?.expiresAt,
+            "Failed metadata write must roll back ChatMessage.expiresAt atomically",
+        )
+        assertNull(device.stores.loadHistoryGroupMeta(chatId).expiries[msg.id])
+
+        device.stores.beforeHistoryMetaWriteHookForTest = null
+        device.messageStore.recordExpiry(chatId, msg.id, now + 120L)
+        assertEquals(
+            Instant.fromEpochSeconds(now + 120L),
+            device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, msg.id)?.expiresAt,
+        )
+        assertEquals(now + 120L, device.stores.loadHistoryGroupMeta(chatId).expiries[msg.id])
+
+        device.closeDb()
+    }
+
+    @Test
+    fun failedCapSizedWorkSavePreservesEvictedKeptDeliveryAcrossSmallerSubsequentSave() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-failed-cap-eviction").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "56".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val aMlsId: HexKey
+
+        run {
+            val b = HistoryDevice(account, now = now, db = openFileDb(dir))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId, "Cap Eviction Room")
+            aMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+
+            // Fill WORK.kept on disk to exact MAX_KEPT_DELIVERIES (256), with K0 at index 0.
+            val firstMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "k0-must-survive", now - 500)
+            val d0 = sendDirectHistoryBundle(a, b, aMlsId, listOf(HistoryEvent(firstMsg, epoch = 1L)))
+            assertTrue(b.router.onGroupEvent(d0))
+            val baseWork = requireNotNull(b.stores.work.load())
+            val senderSlot = a.groups.trust().ownSlot
+            val recipientSlot = b.groups.trust().ownSlot
+            val roster = requireNotNull(a.groups.roster())
+            val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+            val suite = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)).cipherSuite
+            val historyKey = requireNotNull(roster.device(recipientSlot)?.historyKey).hexToByteArray()
+
+            val fullKept = baseWork.kept.toMutableList()
+            for (i in 1 until MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES) {
+                val he = HistoryEvent(buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "k-$i", now - 400 + i), epoch = 1L)
+                val pt = HistoryBundles.encode(aMlsId, he.position, he.position, listOf(he)).encodeToByteArray()
+                val (k, ct) = HistoryBundles.encrypt(pt)
+                val h = HistoryDelivery.hash(ct)
+                val sealed = HistoryDelivery.seal(historyKey, senderSlot, recipientSlot, aMlsId, k, h, suite)
+                fullKept += DeviceGroupWork.KeptDelivery(HistoryDelivery(senderSlot, recipientSlot, aMlsId, sealed, ct, null).content(), k, h, now)
+            }
+            b.stores.work.save(baseWork.copy(kept = fullKept))
+            val k0Hash = fullKept.first().hash.toHexKey()
+
+            // Step 1: Fail a cap-sized (256) save that evicts K0 and adds K256 at the end.
+            val he256 = HistoryEvent(buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "k-256", now - 50), epoch = 1L)
+            val pt256 = HistoryBundles.encode(aMlsId, he256.position, he256.position, listOf(he256)).encodeToByteArray()
+            val (k256, ct256) = HistoryBundles.encrypt(pt256)
+            val h256 = HistoryDelivery.hash(ct256)
+            val sealed256 = HistoryDelivery.seal(historyKey, senderSlot, recipientSlot, aMlsId, k256, h256, suite)
+            val entry256 = DeviceGroupWork.KeptDelivery(HistoryDelivery(senderSlot, recipientSlot, aMlsId, sealed256, ct256, null).content(), k256, h256, now)
+            val capWorkEvictingK0 = baseWork.copy(kept = fullKept.drop(1) + entry256)
+
+            b.stores.beforeWorkSaveHookForTest = { error("Simulated failure on cap-sized eviction save") }
+            assertFailsWith<IllegalStateException> {
+                b.stores.work.save(capWorkEvictingK0)
+            }
+
+            // Step 2: Clear hook and save a smaller (<256) snapshot (e.g., partial import removed K200..K256).
+            b.stores.beforeWorkSaveHookForTest = null
+            val smallerAfterPartialImport = baseWork.copy(kept = fullKept.drop(1).take(100))
+            b.stores.work.save(smallerAfterPartialImport)
+
+            // K0 MUST have been moved into kept_history_overflow:*, while imported K101..K255 were NOT overflowed.
+            val overflowHashes = b.stores.loadKeptHistoryOverflow().map { it.hash.toHexKey() }
+            assertEquals(listOf(k0Hash), overflowHashes)
+
+            b.closeDb()
+        }
+        a.closeDb()
     }
 }

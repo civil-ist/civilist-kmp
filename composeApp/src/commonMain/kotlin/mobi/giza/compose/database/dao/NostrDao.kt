@@ -2094,10 +2094,11 @@ abstract class NostrDao(
             ?.let { mobi.giza.compose.extensions.parseEventQuietlyOrNull(it.innerEventJson) }
         val applicationEpoch = (groupEventResult as? GroupEventResult.ApplicationMessage)?.epoch
 
-        // Record attachments, MarmotInnerEvent, ChatMessage, and receipt obligation atomically
-        // with attachments written first so neither auto-replay (whose sweep catches per-event
+        // Record attachments, MarmotInnerEvent, ChatMessage, receipt obligation, and history_meta
+        // atomically with attachments written first so neither auto-replay (whose sweep catches per-event
         // exceptions) nor non-transactional manual reindex can commit a resolved message missing
-        // some or all of its attachment rows.
+        // some or all of its attachment rows or history metadata.
+        val deviceStores = database.marmotEngine.deviceStores
         val chatMessage = database.withWriteTransaction {
             if (applicationInnerEvent != null && applicationEpoch != null) {
                 recordGroupAttachments(
@@ -2119,6 +2120,27 @@ abstract class NostrDao(
                 logger.d("chatMessage: id=${msg.id} type=${msg.messageType}")
                 persistMarmotChatMessage(msg)
                 oweMarmotReceipt(msg, activeKeyPair)
+            }?.also {
+                if (
+                    applicationInnerEvent != null &&
+                    applicationEpoch != null &&
+                    senderIdentity != null &&
+                    pendingDirectMessage == null &&
+                    deviceStores != null &&
+                    deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
+                    mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
+                        kind = applicationInnerEvent.kind,
+                        tags = applicationInnerEvent.tags,
+                        content = applicationInnerEvent.content,
+                    )
+                ) {
+                    deviceStores.recordHistoryEventMetaInTx(
+                        nostrGroupId = localChatRoom.routingId,
+                        eventId = applicationInnerEvent.id,
+                        epoch = applicationEpoch,
+                        expiresAt = groupEvent.expiration(),
+                    )
+                }
             }
         }
 
@@ -2134,32 +2156,6 @@ abstract class NostrDao(
                     evidenceEventId = innerEvent.id,
                     kind = innerEvent.kind,
                 )
-                val deviceStores = database.marmotEngine.deviceStores
-                if (
-                    deviceStores != null &&
-                    deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
-                    mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
-                        kind = innerEvent.kind,
-                        tags = innerEvent.tags,
-                        content = innerEvent.content,
-                    )
-                ) {
-                    runCatching {
-                        deviceStores.recordHistoryEventMeta(
-                            nostrGroupId = localChatRoom.routingId,
-                            eventId = innerEvent.id,
-                            epoch = groupEventResult.epoch,
-                            expiresAt = groupEvent.expiration(),
-                        )
-                    }.onFailure { err ->
-                        if (err is CancellationException ||
-                            err is mobi.giza.compose.security.DatabaseStateRollbackException
-                        ) {
-                            throw err
-                        }
-                        logger.w("Failed to record history epoch metadata for ${innerEvent.id.take(8)}…: ${err.message}")
-                    }
-                }
             }
         }
 

@@ -2,7 +2,9 @@ package mobi.giza.compose.managers
 
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
+import com.vitorpamplona.marmot.features.accountSync.HistoryEvent
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotMessageEdit
 import com.vitorpamplona.marmot.groups.MarmotMessageStore
@@ -318,11 +320,31 @@ class GizaHistoryMessageStore(
         val normalizedId = innerEventId.lowercase()
         val row = database.marmotInnerEventDao().getById(normalizedId) ?: return
         if (row.chatRoomId != chatRoomId || !DeviceGroupHistoryPolicy.isAllowlistedKind(row.kind)) return
-        stores.recordHistoryEventMeta(nostrGroupId = nostrGroupId, eventId = normalizedId, expiresAt = expiresAt)
         val expiryInstant = Instant.fromEpochSeconds(expiresAt)
-        val existingMsg = database.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatRoomId, normalizedId)
-        if (existingMsg != null && (existingMsg.expiresAt == null || existingMsg.expiresAt > expiryInstant)) {
-            database.chatMessageDao().upsert(existingMsg.copy(expiresAt = expiryInstant))
+        database.withWriteTransaction {
+            stores.recordHistoryEventMetaInTx(
+                nostrGroupId = nostrGroupId,
+                eventId = normalizedId,
+                expiresAt = expiresAt,
+            )
+            val existingMsg = database.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatRoomId, normalizedId)
+            if (existingMsg != null && (existingMsg.expiresAt == null || existingMsg.expiresAt > expiryInstant)) {
+                database.chatMessageDao().upsert(existingMsg.copy(expiresAt = expiryInstant))
+            }
+            database.chatAttachmentDao().getByMessage(normalizedId)
+                .filter { it.chatRoomId == chatRoomId }
+                .forEach { attachment ->
+                    val currentMsgExp = attachment.messageExpiresAt
+                    if (currentMsgExp == null || currentMsgExp > expiryInstant) {
+                        val nextSeedingEnds = attachment.seedingEndsAt?.let { minOf(it, expiryInstant) }
+                        database.chatAttachmentDao().setMessageExpiry(
+                            messageEventId = attachment.messageEventId,
+                            position = attachment.position,
+                            messageExpiresAt = expiryInstant,
+                            seedingEndsAt = nextSeedingEnds,
+                        )
+                    }
+                }
         }
     }
 
@@ -352,15 +374,57 @@ class GizaHistoryMessageStore(
 
     override suspend fun removeMessages(nostrGroupId: String, eventIds: Set<String>) {
         if (eventIds.isEmpty()) return
-        runCatching { stores.removeHistoryEventMeta(nostrGroupId, eventIds) }
-            .onFailure { err ->
-                if (err is CancellationException ||
-                    err is mobi.giza.compose.security.DatabaseStateRollbackException
-                ) {
-                    throw err
+        val chatRoomId = ownedRoomId(nostrGroupId) ?: return
+        val normalizedIds = eventIds.mapTo(HashSet()) { it.lowercase() }
+        val now = Instant.fromEpochSeconds(clock())
+        database.withMonotonicStateAdvance(
+            requireVerifiedScrubBeforeFinalize = true,
+            allowDeferredScrubInOuterTx = true,
+        ) {
+            for (id in normalizedIds) {
+                val inner = database.marmotInnerEventDao().getById(id)
+                if (inner != null && inner.chatRoomId == chatRoomId) {
+                    inner.marmotGroupEventId?.let { groupEventId ->
+                        database.marmotInnerEventDao().blankGroupEventPayload(groupEventId)
+                        database.marmotInnerEventDao().blankNostrEventPayload(groupEventId)
+                    }
+                    database.marmotInnerEventDao().upsert(
+                        inner.copy(
+                            tags = emptyArray(),
+                            content = "",
+                            updatedAt = now,
+                            deletedAt = now,
+                            viewedAt = inner.viewedAt ?: now,
+                        ),
+                    )
                 }
-                logger.w("Failed to remove history metadata for ${nostrGroupId.take(8)}…: ${err.message}")
+                val msg = database.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatRoomId, id)
+                if (msg != null) {
+                    database.chatMessageDao().deleteLinkPreviewByMarmotInnerEventId(id)
+                    database.chatMessageDao().upsert(
+                        msg.copy(
+                            content = "",
+                            updatedAt = now,
+                            deletedAt = now,
+                            expiresAt = msg.expiresAt ?: now,
+                        ),
+                    )
+                }
+                database.disappearingDao().deleteChatReactionByEventId(id)
+                database.disappearingDao().deleteChatReactionsForTarget(id)
+                database.chatAttachmentDao().getByMessage(id)
+                    .filter { it.chatRoomId == chatRoomId }
+                    .forEach { attachment ->
+                        database.chatAttachmentDao().setMessageExpiry(
+                            messageEventId = attachment.messageEventId,
+                            position = attachment.position,
+                            messageExpiresAt = now,
+                            seedingEndsAt = now,
+                        )
+                    }
             }
+            stores.removeHistoryEventMetaInTx(nostrGroupId, normalizedIds)
+        }
     }
 
     companion object {
@@ -399,8 +463,24 @@ object MarmotHistoryImporter {
         events: List<Event>,
         importedAt: Instant = Clock.System.now(),
         retentionSeconds: Long? = null,
+    ): BatchOutcome = importHistoryEventsBatch(
+        database = database,
+        ownerPublicKey = ownerPublicKey,
+        nostrGroupId = nostrGroupId,
+        historyEvents = events.map { HistoryEvent(event = it, epoch = 0L, retention = null) },
+        importedAt = importedAt,
+        retentionSeconds = retentionSeconds,
+    )
+
+    suspend fun importHistoryEventsBatch(
+        database: GizaDatabase,
+        ownerPublicKey: HexKey,
+        nostrGroupId: HexKey,
+        historyEvents: List<HistoryEvent>,
+        importedAt: Instant = Clock.System.now(),
+        retentionSeconds: Long? = null,
     ): BatchOutcome {
-        if (events.isEmpty()) return BatchOutcome()
+        if (historyEvents.isEmpty()) return BatchOutcome()
         val ownerLower = ownerPublicKey.lowercase()
         val nowSeconds = importedAt.epochSeconds
         val groupRetentionSecs = (
@@ -423,15 +503,27 @@ object MarmotHistoryImporter {
                 var skipped = 0
                 val editTargetsToReconcile = linkedSetOf<String>()
 
-                for (rawEvent in events) {
+                for (historyEvent in historyEvents) {
+                    val rawEvent = historyEvent.event
                     val validated = DeviceGroupHistoryPolicy.validateForImport(rawEvent, nowSeconds)
                     if (validated == null) {
                         skipped++
                         continue
                     }
-                    val retentionExpirySecs = groupRetentionSecs?.let { secs ->
-                        val sum = validated.event.createdAt + secs
-                        if (sum > validated.event.createdAt) sum else Long.MAX_VALUE
+                    val retentionExpirySecs = when (val wireRetention = historyEvent.retention) {
+                        // Explicit 0L on wire marks a confirmed non-expiring item: do not inherit
+                        // destination room disappearing retention.
+                        0L -> null
+                        null -> groupRetentionSecs?.let { secs ->
+                            val sum = validated.event.createdAt + secs
+                            if (sum > validated.event.createdAt) sum else Long.MAX_VALUE
+                        }
+                        else -> if (wireRetention > 0L) {
+                            val sum = validated.event.createdAt + wireRetention
+                            if (sum > validated.event.createdAt) sum else Long.MAX_VALUE
+                        } else {
+                            null
+                        }
                     }
                     val effectiveExpirySecs = listOfNotNull(
                         validated.expiresAt?.epochSeconds,

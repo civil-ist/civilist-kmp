@@ -2125,46 +2125,39 @@ abstract class MarmotOutboundDao(
             )
             if (!shouldBroadcast) return groupEvent
         } else {
-            database.nostrEventDao().upsert(outerEvent)
-            database.marmotGroupEventDao().upsert(outerGroupEvent)
-            database.marmotInnerEventDao().upsert(
-                effectiveInnerEvent.copy(
-                    marmotGroupEventId = groupEvent.id,
-                    // A direct message's plaintext is already on its ChatMessage row, which is
-                    // the sender's only copy of it. A second one here would be cleartext left
-                    // in a table that otherwise holds nothing but wire events.
-                    content = if (effectiveInnerEvent.directMessageRecipientPublicKey != null) {
-                        ""
-                    } else {
-                        effectiveInnerEvent.content
-                    }
-                )
-            )
             val deviceStores = database.marmotEngine.deviceStores
-            if (
-                deviceStores != null &&
-                marmotInnerEvent.directMessageRecipientPublicKey == null &&
-                deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
-                mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
-                    kind = marmotInnerEvent.kind,
-                    tags = marmotInnerEvent.tags,
-                    content = marmotInnerEvent.content,
+            database.withWriteTransaction {
+                database.nostrEventDao().upsert(outerEvent)
+                database.marmotGroupEventDao().upsert(outerGroupEvent)
+                database.marmotInnerEventDao().upsert(
+                    effectiveInnerEvent.copy(
+                        marmotGroupEventId = groupEvent.id,
+                        // A direct message's plaintext is already on its ChatMessage row, which is
+                        // the sender's only copy of it. A second one here would be cleartext left
+                        // in a table that otherwise holds nothing but wire events.
+                        content = if (effectiveInnerEvent.directMessageRecipientPublicKey != null) {
+                            ""
+                        } else {
+                            effectiveInnerEvent.content
+                        },
+                    ),
                 )
-            ) {
-                runCatching {
-                    deviceStores.recordHistoryEventMeta(
+                if (
+                    deviceStores != null &&
+                    marmotInnerEvent.directMessageRecipientPublicKey == null &&
+                    deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
+                    mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
+                        kind = marmotInnerEvent.kind,
+                        tags = marmotInnerEvent.tags,
+                        content = marmotInnerEvent.content,
+                    )
+                ) {
+                    deviceStores.recordHistoryEventMetaInTx(
                         nostrGroupId = localChatRoom.routingId,
                         eventId = marmotInnerEvent.id,
                         epoch = sentEpoch,
                         expiresAt = groupEvent.expiration(),
                     )
-                }.onFailure { err ->
-                    if (err is kotlinx.coroutines.CancellationException ||
-                        err is mobi.giza.compose.security.DatabaseStateRollbackException
-                    ) {
-                        throw err
-                    }
-                    logger.w("Failed to record outbound history epoch metadata for ${marmotInnerEvent.id.take(8)}…: ${err.message}")
                 }
             }
         }
