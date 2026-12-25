@@ -133,6 +133,7 @@ class DeviceGroupRouter(
     private var epochLeafSlotsDirty = false
     private var newDevicePhase: NewDevicePairingPhase = NewDevicePairingPhase.Idle
     private var linkedSessionId: HexKey? = null
+    private var pendingEvictedGroupReloadId: HexKey? = null
     private val _state = MutableStateFlow(DeviceGroupSnapshot(ownerPublicKey = manager.signer.pubKey))
     val state: StateFlow<DeviceGroupSnapshot> = _state.asStateFlow()
 
@@ -692,12 +693,17 @@ class DeviceGroupRouter(
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             engine.evictRejectedMaterializations()
+            val relinkRecoveryError = retryRelinkCompletionIfPendingLocked()
+            val reloadRecoveryError = !ensureDeviceGroupLoadedLocked()
             if (retryPendingAppEventsLocked()) {
                 engine.withStateTransition { groups.refresh() }
             }
-            refreshSnapshotLocked().also {
+            refreshSnapshotLocked(historyRecoveryError = relinkRecoveryError || reloadRecoveryError).also {
                 if (hasPendingContinuationsLocked()) {
                     engine.schedulePendingDeviceGroupContinuationDrain()
+                }
+                if (_state.value.historyStatus.hasPendingWork) {
+                    engine.scheduleHistoryRecoveryPump(this)
                 }
             }
         }
@@ -784,8 +790,10 @@ class DeviceGroupRouter(
                 engine.withStateTransition { groups.refresh() }
             }
             retryPendingSiblingWelcomesLocked(fromReplay = false)
+            var recoveryError = retryRelinkCompletionIfPendingLocked()
+            recoveryError = !ensureDeviceGroupLoadedLocked() || recoveryError
             completePendingFirstCommitLocked()
-            var recoveryError = flushPendingHistoryDeliveriesLocked(now)
+            recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
             recoveryError = deliverOwedHistoryLocked(now) || recoveryError
             recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
             recoveryError = importPendingHistoryLocked(now) || recoveryError
@@ -807,7 +815,9 @@ class DeviceGroupRouter(
     internal suspend fun recoverHistoryAfterRestore(): DeviceGroupHistoryStatus = mutex.withLock {
         check(engine.isActive) { "The profile's Marmot engine has been retired" }
         val now = clock()
-        var recoveryError = flushPendingHistoryDeliveriesLocked(now)
+        var recoveryError = retryRelinkCompletionIfPendingLocked()
+        recoveryError = !ensureDeviceGroupLoadedLocked() || recoveryError
+        recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
         recoveryError = deliverOwedHistoryLocked(now) || recoveryError
         recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
         recoveryError = importPendingHistoryLocked(now) || recoveryError
@@ -822,7 +832,9 @@ class DeviceGroupRouter(
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val now = clock()
-            var recoveryError = flushPendingHistoryDeliveriesLocked(now)
+            var recoveryError = retryRelinkCompletionIfPendingLocked()
+            recoveryError = !ensureDeviceGroupLoadedLocked() || recoveryError
+            recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
             recoveryError = deliverOwedHistoryLocked(now) || recoveryError
             recoveryError = flushPendingHistoryDeliveriesLocked(now) || recoveryError
             recoveryError = importPendingHistoryLocked(now) || recoveryError
@@ -1004,10 +1016,12 @@ class DeviceGroupRouter(
                 groups.resetLocalCopy()
                 stores?.clearEpochLeafSlots()
                 stores?.sweepWorkAndHistoryAfterReset()
+                stores?.markLocalResetCompleteInScrubFence()
                 epochLeafSlots.clear()
                 epochLeafSlotsGroupId = null
                 epochLeafSlotsLoaded = false
                 epochLeafSlotsDirty = false
+                pendingEvictedGroupReloadId = null
             }
             transientIncompleteHistoryChats.clear()
             deprioritizedOutboxEventIds.clear()
@@ -1214,9 +1228,11 @@ class DeviceGroupRouter(
                 val alreadyLinked = trust.linkedKeyPackageRef == refHex || trust.move?.linkedKeyPackageRef == refHex
                 if (!reserved && !alreadyLinked) return DeviceGroupRouteOutcome.NOT_HIDDEN
                 if (alreadyLinked && !reserved) {
-                    reconcileAuthoritativeRelinkLocked()
-                    completePendingFirstCommitLocked()
-                    if (trust.pendingLink == null) clearPendingInboundLinkWelcomesLocked()
+                    val relinked = reconcileAuthoritativeRelinkSafelyLocked()
+                    if (relinked) {
+                        completePendingFirstCommitLocked()
+                        if (trust.pendingLink == null) clearPendingInboundLinkWelcomesLocked()
+                    }
                     DeviceGroupRouteOutcome.CONSUMED
                 } else {
                     val pending = trust.pendingLink
@@ -1261,7 +1277,7 @@ class DeviceGroupRouter(
         fromPendingReplay: Boolean,
     ): DeviceGroupRouteOutcome = when (result) {
         is MarmotIngestResult.JoinedGroup -> {
-            reconcileAuthoritativeRelinkLocked()
+            reconcileAuthoritativeRelinkSafelyLocked()
             newDevice = null
             linkedSessionId = activeSessionId
             newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
@@ -2609,10 +2625,22 @@ class DeviceGroupRouter(
                 if (staged.isFounding) {
                     val stores = deviceStores
                     if (stores != null && stores.isWorkScrubbedUntilRelink()) {
-                        val trust = groups.trust()
-                        val groupId = groups.deviceGroupNostrId()
-                        if (trust.trustsDeviceGroup && !trust.unlinked && groupId != null && manager.groupManager.getGroup(groupId) != null) {
-                            stores.completeRelinkTransition()
+                        try {
+                            val phase = stores.currentUnlinkScrubPhase()
+                            if (phase == DeviceGroupStores.UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK) {
+                                val trust = groups.trust()
+                                val groupId = groups.deviceGroupNostrId()
+                                if (trust.trustsDeviceGroup && !trust.unlinked && groupId != null && manager.groupManager.getGroup(groupId) != null) {
+                                    stores.completeRelinkTransition()
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.w("Founding relink transition deferred for retry: ${t.message}", t)
+                            engine.scheduleHistoryRecoveryPump(this)
                         }
                     }
                 }
@@ -2649,15 +2677,145 @@ class DeviceGroupRouter(
         }
     }
 
-    private suspend fun reconcileAuthoritativeRelinkLocked() {
-        val stores = deviceStores ?: return
-        if (!stores.isWorkScrubbedUntilRelink()) return
+    private suspend fun finishPendingUnlinkResetLocked(stores: DeviceGroupStores) {
         engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            groups.resetLocalCopy()
+            stores.clearEpochLeafSlots()
+            stores.sweepWorkAndHistoryAfterReset()
+            stores.markLocalResetCompleteInScrubFence()
+            epochLeafSlots.clear()
+            epochLeafSlotsGroupId = null
+            epochLeafSlotsLoaded = false
+            epochLeafSlotsDirty = false
+            transientIncompleteHistoryChats.clear()
+            pendingEvictedGroupReloadId = null
+        }
+    }
+
+    private suspend fun reconcileAuthoritativeRelinkLocked(): Boolean {
+        val stores = deviceStores ?: return true
+        val phase = stores.currentUnlinkScrubPhase() ?: return true
+        if (phase == DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET) {
+            // Local unlink reset did not finish before restart/replay: NEVER delete the fence
+            // and NEVER allow an old already-linked replay to reopen the pre-unlink incarnation.
+            finishPendingUnlinkResetLocked(stores)
+            return false
+        }
+        return engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
             val trust = groups.trust()
             val groupId = groups.deviceGroupNostrId()
-            if (trust.trustsDeviceGroup && !trust.unlinked && groupId != null && manager.groupManager.getGroup(groupId) != null) {
+            if (
+                trust.trustsDeviceGroup &&
+                !trust.unlinked &&
+                groupId != null &&
+                (manager.groupManager.getGroup(groupId) != null || stores.mls.load(groupId) != null)
+            ) {
                 stores.completeRelinkTransition()
+                true
+            } else {
+                false
             }
+        }
+    }
+
+    private suspend fun reconcileAuthoritativeRelinkSafelyLocked(): Boolean = try {
+        reconcileAuthoritativeRelinkLocked()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+        throw e
+    } catch (t: Throwable) {
+        logger.w("Authoritative relink transition failed; scheduling retry: ${t.message}", t)
+        engine.scheduleHistoryRecoveryPump(this)
+        false
+    }
+
+    private suspend fun retryRelinkCompletionIfPendingLocked(): Boolean {
+        val stores = deviceStores ?: return false
+        val phase = try {
+            stores.currentUnlinkScrubPhase()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Checking unlink scrub phase failed: ${t.message}", t)
+            return true
+        } ?: return false
+        if (phase == DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET) {
+            return try {
+                finishPendingUnlinkResetLocked(stores)
+                false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Finishing pending local unlink reset failed: ${t.message}", t)
+                true
+            }
+        }
+        val hasAuthoritativeGroup = try {
+            val trust = groups.trust()
+            val groupId = groups.deviceGroupNostrId()
+            trust.trustsDeviceGroup &&
+                !trust.unlinked &&
+                groupId != null &&
+                (manager.groupManager.getGroup(groupId) != null || stores.mls.load(groupId) != null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Checking authoritative relink state failed: ${t.message}", t)
+            return true
+        }
+        if (!hasAuthoritativeGroup) return false
+        return try {
+            !reconcileAuthoritativeRelinkLocked()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Retrying authoritative relink completion failed: ${t.message}", t)
+            true
+        }
+    }
+
+    private suspend fun ensureDeviceGroupLoadedLocked(): Boolean {
+        val stores = deviceStores ?: return true
+        val targetGroupId = pendingEvictedGroupReloadId ?: run {
+            val trust = runCatching { groups.trust() }.getOrNull() ?: return true
+            if (!trust.trustsDeviceGroup || trust.unlinked) return true
+            if (runCatching { stores.isWorkScrubbedUntilRelink() }.getOrDefault(false)) return true
+            val groupId = trust.trustedNostrGroupId ?: return true
+            if (manager.groupManager.getGroup(groupId) != null) return true
+            val hasDurable = runCatching { stores.mls.load(groupId) != null }.getOrDefault(false)
+            if (!hasDurable) return true
+            groupId.lowercase()
+        }
+        if (manager.groupManager.getGroup(targetGroupId) != null) {
+            pendingEvictedGroupReloadId = null
+            return true
+        }
+        return try {
+            val restored = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+                engine.restoreEvictedGroupLocked(targetGroupId)
+            }
+            if (restored) {
+                pendingEvictedGroupReloadId = null
+                true
+            } else {
+                false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Reloading evicted device group ${targetGroupId.take(8)}… failed; will retry: ${t.message}", t)
+            false
         }
     }
 
@@ -2689,6 +2847,7 @@ class DeviceGroupRouter(
     }
 
     private suspend fun evictInMemoryDeviceGroupLocked(deviceGroupId: HexKey) {
+        pendingEvictedGroupReloadId = deviceGroupId.lowercase()
         withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(deviceGroupId)) {
             runCatching { manager.groupManager.removeGroupState(deviceGroupId) }
         }
@@ -3072,8 +3231,9 @@ class DeviceGroupRouter(
         }
         if (owedList.isEmpty()) return false
 
-        val roster = groups.roster() ?: return false
-        if (!ownLeafTaggedLocked()) return false
+        if (!ensureDeviceGroupLoadedLocked()) return true
+        val roster = groups.roster() ?: return (pendingEvictedGroupReloadId != null)
+        if (!ownLeafTaggedLocked()) return (pendingEvictedGroupReloadId != null)
 
         val targets = relays()
         val relayUrls = targets.map { it.url }
@@ -3330,6 +3490,9 @@ class DeviceGroupRouter(
                         break
                     } catch (t: Throwable) {
                         if (stores.isWorkScrubbedUntilRelink()) return false
+                        if (pendingEvictedGroupReloadId != null) {
+                            ensureDeviceGroupLoadedLocked()
+                        }
                         logger.w("Staged build/atomic commit of owed history for ${owed.chat.take(8)}… failed: ${t.message}", t)
                         hadTransientError = true
                         break
@@ -3545,9 +3708,14 @@ class DeviceGroupRouter(
     private suspend fun computeHistoryStatusLocked(hadRecoveryError: Boolean = false): DeviceGroupHistoryStatus {
         val stores = deviceStores
         if (stores?.isWorkScrubbedUntilRelink() == true) {
-            return DeviceGroupHistoryStatus(hasRecoveryError = hadRecoveryError)
+            val pendingRelink = runCatching {
+                stores.hasPendingRelinkCompletion(groups.trust())
+            }.getOrDefault(false)
+            return DeviceGroupHistoryStatus(
+                hasRecoveryError = hadRecoveryError || pendingRelink || pendingEvictedGroupReloadId != null,
+            )
         }
-        var readFailed = hadRecoveryError
+        var readFailed = hadRecoveryError || pendingEvictedGroupReloadId != null
         val storedWork = if (stores == null) {
             null
         } else {

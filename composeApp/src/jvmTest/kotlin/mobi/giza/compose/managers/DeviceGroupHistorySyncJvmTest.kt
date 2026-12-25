@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -3503,5 +3504,117 @@ class DeviceGroupHistorySyncJvmTest {
         assertNotNull(device.db.marmotInnerEventDao().getById(rxn.id)?.deletedAt)
 
         device.closeDb()
+    }
+
+    @Test
+    fun evictedDeviceGroupAutonomouslyReloadsAndDeliversOwedHistory() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "70".repeat(32)
+        val a = HistoryDevice(account, now = now, bindDbEngine = true)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Evicted Group Reload Room")
+        joinReceiverToChat(a, b, chatId)
+        seedWireMessage(a, chatId, buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "After eviction reload", now - 20), epoch = 1L)
+
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val owed = DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + owed))
+
+        // Simulate in-memory group eviction after an unprovable rollback inspection.
+        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(deviceGroupId)) {
+            a.manager.groupManager.removeGroupState(deviceGroupId)
+        }
+        assertNull(a.manager.groupManager.getGroup(deviceGroupId))
+
+        // Autonomous syncHistory MUST reload the evicted device group from durable state and deliver owed history!
+        val status = a.router.syncHistory()
+        assertNotNull(a.manager.groupManager.getGroup(deviceGroupId), "Evicted device group must reload autonomously")
+        assertFalse(status.hasRecoveryError)
+        assertEquals(0, a.stores.work.load()?.owed?.size ?: 0)
+        assertTrue(a.acked.isNotEmpty(), "Reloaded device group must deliver owed history")
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun scrubPendingLocalResetResumesResetOnRestartAndRefusesRelinkCompletion() = runBlocking<Unit> {
+        val dirA = Files.createTempDirectory("giza-scrub-pending-reset").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val b = HistoryDevice(account, now = now)
+
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dirA), bindDbEngine = true)
+            linkDevices(a, b)
+            assertNotNull(a.groups.deviceGroupNostrId())
+
+            // Crash after setting durable SCRUB_PENDING_LOCAL_RESET & scrubbing work, BEFORE resetLocalCopy()!
+            a.stores.clearWorkAndHistory()
+            assertEquals(
+                DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET,
+                a.stores.currentUnlinkScrubPhase(),
+            )
+            assertFailsWith<IllegalStateException> {
+                a.stores.completeRelinkTransition()
+            }
+            a.closeDb()
+        }
+
+        // Reopen fresh engine+router on the same DB: ensureRestored MUST resume reset BEFORE restoring old group!
+        run {
+            val dev2 = HistoryDevice(account, now = now + 5, db = openFileDb(dirA), bindDbEngine = true)
+            dev2.engine.ensureRestored()
+            assertNull(dev2.groups.deviceGroupNostrId(), "Startup MUST finish resetLocalCopy before restoring old group")
+            assertEquals(
+                DeviceGroupStores.UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK,
+                dev2.stores.currentUnlinkScrubPhase(),
+            )
+            assertTrue(dev2.stores.isWorkScrubbedUntilRelink())
+            dev2.closeDb()
+        }
+
+        b.closeDb()
+    }
+
+    @Test
+    fun failedRelinkCompletionRetainedAsRetryObligationUntilRecovered() = runBlocking<Unit> {
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now, bindDbEngine = true)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+
+        // Simulate post-JoinedGroup state where new trusted device group is live while RESET_COMPLETE_AWAITING_RELINK fence remains.
+        a.stores.markLocalResetCompleteInScrubFence()
+        assertTrue(a.stores.isWorkScrubbedUntilRelink())
+        assertTrue(a.stores.hasPendingRelinkCompletion(a.groups.trust()))
+
+        // First attempt fails transiently inside completeRelinkTransition: refresh() MUST keep fence and report recovery obligation!
+        a.stores.beforeCompleteRelinkHookForTest = { error("Simulated relink completion failure") }
+        try {
+            a.router.refresh()
+        } finally {
+            a.stores.beforeCompleteRelinkHookForTest = null
+        }
+        assertTrue(a.stores.isWorkScrubbedUntilRelink())
+        assertTrue(a.stores.hasPendingRelinkCompletion(a.groups.trust()))
+        assertTrue(a.router.state.value.historyStatus.hasRecoveryError)
+        assertTrue(a.router.state.value.historyStatus.hasPendingWork)
+        assertNotNull(a.manager.groupManager.getGroup(deviceGroupId))
+
+        // Running syncHistory autonomously retries & clears RESET_COMPLETE_AWAITING_RELINK fence and error status!
+        val status = a.router.syncHistory()
+        assertFalse(a.stores.isWorkScrubbedUntilRelink(), "syncHistory must complete pending relink transition")
+        assertNull(a.db.marmotDeviceGroupBlobDao().get(a.owner, "work_scrub_fence"))
+        assertFalse(status.hasRecoveryError)
+
+        a.closeDb()
+        b.closeDb()
     }
 }

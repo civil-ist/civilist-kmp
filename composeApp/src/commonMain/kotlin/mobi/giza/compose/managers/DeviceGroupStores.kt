@@ -159,6 +159,22 @@ class DeviceGroupStores(
     private var lastWorkSaveFailure: Throwable? = null
     @kotlin.concurrent.Volatile
     private var workScrubbedUntilRelink: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var unlinkScrubPhase: UnlinkScrubPhase? = null
+
+    internal enum class UnlinkScrubPhase(val code: Int) {
+        SCRUB_PENDING_LOCAL_RESET(1),
+        RESET_COMPLETE_AWAITING_RELINK(2),
+        ;
+
+        companion object {
+            fun fromCode(code: Int): UnlinkScrubPhase = when (code) {
+                SCRUB_PENDING_LOCAL_RESET.code -> SCRUB_PENDING_LOCAL_RESET
+                RESET_COMPLETE_AWAITING_RELINK.code -> RESET_COMPLETE_AWAITING_RELINK
+                else -> throw IllegalArgumentException("Unsupported work scrub fence phase: $code")
+            }
+        }
+    }
     private val consumedOwedInProcess = linkedSetOf<DeviceGroupWork.OwedHistory>()
     private val pendingEvictedKeptDeliveries = linkedMapOf<String, DeviceGroupWork.KeptDelivery>()
     private val scrubbedPreUnlinkOwed = linkedSetOf<DeviceGroupWork.OwedHistory>()
@@ -171,6 +187,7 @@ class DeviceGroupStores(
     internal var beforeWorkSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
     internal var beforeAtomicDeliveryCommitHookForTest: (() -> Unit)? = null
+    internal var beforeCompleteRelinkHookForTest: (() -> Unit)? = null
     internal var beforeOutboxSaveHookForTest: (() -> Unit)? = null
     internal var beforePendingSiblingWelcomeSaveForTest: ((PendingSiblingWelcome) -> Unit)? = null
     @kotlin.concurrent.Volatile
@@ -418,9 +435,30 @@ class DeviceGroupStores(
     private suspend fun isWorkScrubbed(): Boolean {
         if (workScrubbedUntilRelink) return true
         val fenceBlob = database.marmotDeviceGroupBlobDao().get(owner, WORK_SCRUB_FENCE) ?: return false
-        decodeWorkScrubFence(fenceBlob.bytes)
+        val decodedPhase = decodeWorkScrubFence(fenceBlob.bytes)
+        unlinkScrubPhase = decodedPhase
         workScrubbedUntilRelink = true
         return true
+    }
+
+    internal suspend fun currentUnlinkScrubPhase(): UnlinkScrubPhase? {
+        val fenceBlob = database.marmotDeviceGroupBlobDao().get(owner, WORK_SCRUB_FENCE)
+        if (fenceBlob != null) {
+            val decoded = decodeWorkScrubFence(fenceBlob.bytes)
+            unlinkScrubPhase = decoded
+            workScrubbedUntilRelink = true
+            return decoded
+        }
+        return if (workScrubbedUntilRelink) {
+            unlinkScrubPhase ?: UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET
+        } else {
+            null
+        }
+    }
+
+    internal suspend fun hasPendingRelinkCompletion(trust: DeviceGroupTrust?): Boolean {
+        if (trust == null || !trust.trustsDeviceGroup || trust.unlinked) return false
+        return currentUnlinkScrubPhase() == UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK
     }
 
     fun hasPendingWorkSaveFailure(): Boolean = pendingFailedWorkSave != null
@@ -1152,17 +1190,24 @@ class DeviceGroupStores(
     suspend fun clearWorkAndHistory() {
         checkActive()
         workScrubbedUntilRelink = true
-        // Persist durable fence BEFORE any deletion so a mid-unlink crash stays fail-closed across restarts.
+        unlinkScrubPhase = UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET
+        // Persist durable 2-phase fence BEFORE any deletion so a crash before resetLocalCopy()
+        // stays locked in SCRUB_PENDING_LOCAL_RESET and completes reset before restart restore.
         try {
             database.withMonotonicStateAdvance {
                 checkActive()
                 database.marmotDeviceGroupBlobDao().upsert(
-                    MarmotDeviceGroupBlob(owner, WORK_SCRUB_FENCE, encodeWorkScrubFence()),
+                    MarmotDeviceGroupBlob(
+                        owner,
+                        WORK_SCRUB_FENCE,
+                        encodeWorkScrubFence(UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET),
+                    ),
                 )
             }
         } catch (t: Throwable) {
             if (loadBlob(WORK_SCRUB_FENCE) == null) {
                 workScrubbedUntilRelink = false
+                unlinkScrubPhase = null
             }
             throw t
         }
@@ -1201,22 +1246,44 @@ class DeviceGroupStores(
             checkActive()
             val blobDao = database.marmotDeviceGroupBlobDao()
             if (blobDao.get(owner, WORK_SCRUB_FENCE) == null) {
-                blobDao.upsert(MarmotDeviceGroupBlob(owner, WORK_SCRUB_FENCE, encodeWorkScrubFence()))
+                val targetPhase = unlinkScrubPhase ?: UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET
+                blobDao.upsert(MarmotDeviceGroupBlob(owner, WORK_SCRUB_FENCE, encodeWorkScrubFence(targetPhase)))
             }
             sweepWorkAndHistoryBlobsInTx()
         }
     }
 
+    internal suspend fun markLocalResetCompleteInScrubFence() {
+        checkActive()
+        workScrubbedUntilRelink = true
+        database.withMonotonicStateAdvance {
+            checkActive()
+            database.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(
+                    owner,
+                    WORK_SCRUB_FENCE,
+                    encodeWorkScrubFence(UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK),
+                ),
+            )
+        }
+        unlinkScrubPhase = UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK
+    }
+
     /**
-     * Authoritative post-relink barrier: performs a final verified scrub of any pre-relink work
-     * or history blobs, deletes the durable unlink fence, and atomically clears all
+     * Authoritative post-relink barrier: verifies `resetLocalCopy` already completed
+     * ([UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK]), performs a final verified scrub of any
+     * pre-relink work or history blobs, deletes the durable unlink fence, and atomically clears all
      * generation-scoped in-memory scrub overlays.
      */
     internal suspend fun completeRelinkTransition() {
         checkActive()
-        if (!isWorkScrubbed()) return
+        val phase = currentUnlinkScrubPhase() ?: return
+        check(phase == UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK) {
+            "Refusing relink transition while local unlink reset is still pending ($phase)"
+        }
         database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             checkActive()
+            beforeCompleteRelinkHookForTest?.invoke()
             sweepWorkAndHistoryBlobsInTx()
             database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, WORK_SCRUB_FENCE)
         }
@@ -1229,6 +1296,7 @@ class DeviceGroupStores(
                 scrubbedPreUnlinkAttachmentKeys.clear()
             }
             workScrubbedUntilRelink = false
+            unlinkScrubPhase = null
             pendingFailedWorkSave = null
             lastFailedCapKept = null
             lastWorkSaveFailure = null
@@ -1558,6 +1626,7 @@ class DeviceGroupStores(
     data class PreflightRecoveryResult(
         val quarantinedGroupIds: Set<HexKey> = emptySet(),
         val migratedGroupIds: Set<HexKey> = emptySet(),
+        val unlinkScrubPendingLocalReset: Boolean = false,
     )
 
     /** Decode every recovery record before startup can replace it with fresh state. */
@@ -1569,8 +1638,10 @@ class DeviceGroupStores(
     internal suspend fun preflightRecoveryWithResult(allowCanonicalizationWrite: Boolean = true): PreflightRecoveryResult {
         val blobDao = database.marmotDeviceGroupBlobDao()
         val scrubFenceBlob = blobDao.get(owner, WORK_SCRUB_FENCE)
+        var scrubFencePhase: UnlinkScrubPhase? = null
         if (scrubFenceBlob != null) {
-            decodeWorkScrubFence(scrubFenceBlob.bytes)
+            scrubFencePhase = decodeWorkScrubFence(scrubFenceBlob.bytes)
+            unlinkScrubPhase = scrubFencePhase
             workScrubbedUntilRelink = true
             if (allowCanonicalizationWrite) {
                 val hasLeftoverScrubbedBlobs =
@@ -1592,7 +1663,7 @@ class DeviceGroupStores(
         }
         val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
-            WORK_SCRUB_FENCE to ::decodeWorkScrubFence,
+            WORK_SCRUB_FENCE to { decodeWorkScrubFence(it) },
             KEY_PACKAGE_ROTATION to ::validateRotationSnapshot,
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
@@ -2014,6 +2085,7 @@ class DeviceGroupStores(
         return PreflightRecoveryResult(
             quarantinedGroupIds = quarantinedGroupIds,
             migratedGroupIds = migratedGroupIds,
+            unlinkScrubPendingLocalReset = scrubFencePhase == UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET,
         )
     }
 
@@ -2080,7 +2152,8 @@ class DeviceGroupStores(
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
         private const val WORK = "work"
         private const val WORK_SCRUB_FENCE = "work_scrub_fence"
-        private const val WORK_SCRUB_FENCE_VERSION = 1
+        private const val WORK_SCRUB_FENCE_LEGACY_V1 = 1
+        private const val WORK_SCRUB_FENCE_VERSION = 2
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
@@ -3219,16 +3292,21 @@ class DeviceGroupStores(
             require(!reader.hasRemaining) { "Trailing data in KeyPackage snapshot" }
         }
 
-        private fun encodeWorkScrubFence(): ByteArray = TlsWriter().apply {
+        private fun encodeWorkScrubFence(phase: UnlinkScrubPhase): ByteArray = TlsWriter().apply {
             putUint16(WORK_SCRUB_FENCE_VERSION)
+            putUint8(phase.code)
         }.toByteArray()
 
-        private fun decodeWorkScrubFence(bytes: ByteArray) {
+        private fun decodeWorkScrubFence(bytes: ByteArray): UnlinkScrubPhase {
             val reader = TlsReader(bytes)
-            require(reader.readUint16() == WORK_SCRUB_FENCE_VERSION) {
-                "Unsupported work scrub fence snapshot"
+            val version = reader.readUint16()
+            val phase = when (version) {
+                WORK_SCRUB_FENCE_LEGACY_V1 -> UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK
+                WORK_SCRUB_FENCE_VERSION -> UnlinkScrubPhase.fromCode(reader.readUint8())
+                else -> throw IllegalArgumentException("Unsupported work scrub fence snapshot: $version")
             }
             require(!reader.hasRemaining) { "Trailing data in work scrub fence snapshot" }
+            return phase
         }
     }
 }

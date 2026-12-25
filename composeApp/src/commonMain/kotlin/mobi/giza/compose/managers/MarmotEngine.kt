@@ -993,6 +993,9 @@ class MarmotEngine(
                 } else {
                     val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = !insideOuterTx)
                     if (!insideOuterTx) {
+                        if (recovery?.unlinkScrubPendingLocalReset == true) {
+                            resumePendingLocalUnlinkReset(manager?.deviceGroups, deviceStores)
+                        }
                         recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
                         recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
                         preflightWriteCompleted = true
@@ -1026,6 +1029,9 @@ class MarmotEngine(
                 if (!postRestoreComplete) {
                     if (restorePreflight == null && !preflightWriteCompleted) {
                         val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = true)
+                        if (recovery?.unlinkScrubPendingLocalReset == true) {
+                            resumePendingLocalUnlinkReset(manager.deviceGroups, deviceStores)
+                        }
                         recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
                         recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
                         preflightWriteCompleted = true
@@ -1275,6 +1281,34 @@ class MarmotEngine(
         beforePostRestoreGroupReloadForTest?.invoke(groupId)
         restoreGroupsVerified(targetGroupIds = setOf(groupId), isolateMalformed = false)
         inbound.trackGroup(groupId)
+    }
+
+    private suspend fun resumePendingLocalUnlinkReset(
+        deviceGroups: com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager?,
+        stores: DeviceGroupStores?,
+    ) {
+        if (deviceGroups == null || stores == null) return
+        if (stores.currentUnlinkScrubPhase() != DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET) return
+        withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            deviceGroups.resetLocalCopy()
+            stores.clearEpochLeafSlots()
+            stores.sweepWorkAndHistoryAfterReset()
+            stores.markLocalResetCompleteInScrubFence()
+        }
+    }
+
+    /**
+     * Reloads an evicted device group via verified full restore (MLS state, validated sender ratchet,
+     * retained epoch secrets, and subscription sync). Caller must hold [withStateTransition].
+     */
+    internal suspend fun restoreEvictedGroupLocked(groupId: HexKey): Boolean {
+        if (!active) return false
+        val targetId = groupManager.getGroup(groupId)?.let { return true }
+            ?: store.listGroups().firstOrNull { it.equals(groupId, ignoreCase = true) }
+            ?: return false
+        restoreGroupFromStore(targetId)
+        manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+        return groupManager.getGroup(targetId) != null
     }
 
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
