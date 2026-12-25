@@ -1847,9 +1847,45 @@ class DeviceGroupRouterJvmTest {
         assertEquals(bareRoomId.take(12), byId[bareRoomId]?.name)
         assertFalse(byId[bareRoomId]!!.isNotesToSelf)
 
-        // Second refresh reuses cached persisted-state classifications cleanly.
+        // Second refresh reuses cached persisted-state classifications cleanly (no extra decodeTls calls).
+        assertEquals(3, reader.router.persistedChatSyncDecodeCountForTest)
+        assertEquals(3, reader.router.chatSyncDecodedCacheSizeForTest())
         assertTrue(reader.router.refresh())
         assertEquals(summary1, reader.router.state.value.chatSyncSummary)
+        assertEquals(3, reader.router.persistedChatSyncDecodeCountForTest)
+
+        // Mutating persisted MLS state invalidates cache entry and triggers exactly one re-decode.
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = notEnabledRoomId,
+                userPublicKey = ownerHex,
+                subject = "Persisted Pre-Sync",
+                description = null,
+                mlsGroupState = enabledStateHex,
+                joinedGroupAt = Instant.fromEpochSeconds(reader.now),
+            ),
+        )
+        assertTrue(reader.router.refresh())
+        assertEquals(4, reader.router.persistedChatSyncDecodeCountForTest)
+        val mutatedSummary = reader.router.state.value.chatSyncSummary
+        assertEquals(2, mutatedSummary.syncedChatCount)
+        assertFalse(mutatedSummary.unsyncedChats.any { it.chatRoomId == notEnabledRoomId })
+
+        // Soft-deleting the room prunes its cache entry on the next refresh.
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = notEnabledRoomId,
+                userPublicKey = ownerHex,
+                subject = "Persisted Pre-Sync",
+                description = null,
+                mlsGroupState = enabledStateHex,
+                joinedGroupAt = Instant.fromEpochSeconds(reader.now),
+                deletedAt = Instant.fromEpochSeconds(reader.now),
+            ),
+        )
+        assertTrue(reader.router.refresh())
+        assertEquals(2, reader.router.chatSyncDecodedCacheSizeForTest())
+        assertEquals(1, reader.router.state.value.chatSyncSummary.syncedChatCount)
     }
 
     @Test
@@ -1862,30 +1898,62 @@ class DeviceGroupRouterJvmTest {
         pairDevicesOverSas(a1, a2, label = "Phone")
 
         val nip17Id = "9".repeat(64)
-        a1.db.chatRoomDao().upsert(
+        val a2OwnerProfileId = a2.owner.take(32).padEnd(64, '9')
+        a2.db.nostrEventDao().upsert(
+            NostrEvent(id = a2OwnerProfileId, pubKey = a2.owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        a2.db.profileDao().upsert(Profile(publicKey = a2.owner, userName = "Owner", nostrEventId = a2OwnerProfileId))
+        a2.db.chatRoomDao().upsert(
             ChatRoom(
                 id = nip17Id,
-                userPublicKey = a1.owner,
+                userPublicKey = a2.owner,
                 subject = "Kept Room",
                 description = null,
                 mlsGroupState = null,
             ),
         )
-        assertTrue(a1.router.refresh())
-        val initialSummary = a1.router.state.value.chatSyncSummary
+        assertTrue(a2.router.refresh())
+        val initialSummary = a2.router.state.value.chatSyncSummary
         assertTrue(initialSummary.unsyncedChats.any { it.chatRoomId == nip17Id })
+        assertNull(initialSummary.remainingExpectedChats)
 
-        a1.router.beforeReadChatRoomsForSummaryHookForTest = { error("corrupt room row") }
-        assertTrue(a1.router.refresh())
-        assertNull(a1.router.state.value.readError)
-        assertNotNull(a1.router.state.value.thisDevice)
-        assertEquals(initialSummary, a1.router.state.value.chatSyncSummary)
+        // Deliver a chat inventory so remainingExpectedChats changes to 1L during the DAO failure.
+        val bSlot = a2.groups.trust().ownSlot
+        val handOffs = a2.groups.topUpSiblings(a2.now)
+        assertTrue(handOffs.isNotEmpty())
+        handOffs.forEach { outbound -> assertTrue(a1.router.onGroupEvent(outbound.signedEvent)) }
+        val ownerHex = a1.owner
+        val profileEventId = ownerHex.take(32).padEnd(64, 'a')
+        a1.db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = ownerHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        a1.db.profileDao().upsert(Profile(publicKey = ownerHex, userName = "Owner", nostrEventId = profileEventId))
+        val carol = KeyPair()
+        val carolKp = seedPeerProfileAndCurrentKeyPackage(a1.db, carol, "Carol")
+        a1.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Inventory Room",
+            creator = account,
+            peerPublicKey = carol.pubKey.toHexKey(),
+            peerKeyPackage = carolKp,
+        )
+        val inventory = a1.groups.chatInventory(bSlot, 1L, a1.now)
+        assertTrue(inventory.isNotEmpty())
+        inventory.forEach { outbound -> assertTrue(a2.router.onGroupEvent(outbound.signedEvent)) }
 
-        a1.router.beforeReadChatRoomsForSummaryHookForTest = {
+        a2.router.beforeReadChatRoomsForSummaryHookForTest = { error("corrupt room row") }
+        assertTrue(a2.router.refresh())
+        assertNull(a2.router.state.value.readError)
+        assertNotNull(a2.router.state.value.thisDevice)
+        val preserved = a2.router.state.value.chatSyncSummary
+        assertEquals(initialSummary.unsyncedChats, preserved.unsyncedChats)
+        assertEquals(initialSummary.syncedChatCount, preserved.syncedChatCount)
+        assertEquals(1L, preserved.remainingExpectedChats)
+
+        a2.router.beforeReadChatRoomsForSummaryHookForTest = {
             throw DatabaseStateRollbackException("rollback detected")
         }
         assertFailsWith<DatabaseStateRollbackException> {
-            a1.router.refresh()
+            a2.router.refresh()
         }
     }
 }

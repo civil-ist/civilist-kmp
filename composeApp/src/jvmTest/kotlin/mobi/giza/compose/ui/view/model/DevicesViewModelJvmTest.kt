@@ -13,6 +13,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -40,6 +41,7 @@ import mobi.giza.compose.managers.DeviceRosterStatus
 import mobi.giza.compose.managers.LinkedDeviceItem
 import mobi.giza.compose.managers.UnsyncedChatReason
 import mobi.giza.compose.managers.UnsyncedChatSyncItem
+import mobi.giza.compose.security.DatabaseStateRollbackException
 import mobi.giza.compose.security.LocalAuthorizationAction
 import mobi.giza.compose.security.LocalAuthorizationRequest
 import mobi.giza.compose.security.LocalAuthorizationResult
@@ -77,14 +79,17 @@ class DevicesViewModelJvmTest {
         var unlinkCalls = 0
         var refreshCalls = 0
         var nextRefreshResult = true
+        var nextRefreshError: Throwable? = null
         val bringHistoryCalls = mutableListOf<Pair<HexKey, Boolean>>()
         var nextBringHistoryResult = true
+        var nextBringHistoryError: Throwable? = null
         var bringHistoryGate: CompletableDeferred<Unit>? = null
         var lastApproveLabel: String? = null
         var startGate: CompletableDeferred<Unit>? = null
 
         override suspend fun refresh(): Boolean {
             refreshCalls++
+            nextRefreshError?.let { throw it }
             if (nextRefreshResult) {
                 state.value = state.value.copy(readError = null, hasLoadedSuccessfully = true)
             } else {
@@ -116,6 +121,7 @@ class DevicesViewModelJvmTest {
         override suspend fun setBringHistory(slot: HexKey, bringHistory: Boolean): Boolean {
             bringHistoryCalls += slot to bringHistory
             bringHistoryGate?.await()
+            nextBringHistoryError?.let { throw it }
             return nextBringHistoryResult
         }
         override suspend fun removeDevice(slot: HexKey): Boolean {
@@ -482,5 +488,48 @@ class DevicesViewModelJvmTest {
         gateway.activeIdentity.value = idB
         delay(20)
         assertNull(vm.uiState.value.snapshot)
+    }
+
+    @Test
+    fun databaseStateRollbackExceptionPropagatesFromSingleFlightWhileRegularErrorsSetFeedback() = runBlocking<Unit> {
+        val id = signingIdentity()
+        val ops = FakeOperations(
+            ownerPublicKey = id.nostrPublicKey,
+            initialSnapshot = DeviceGroupSnapshot(
+                ownerPublicKey = id.nostrPublicKey,
+                isLinked = true,
+                hasLoadedSuccessfully = true,
+            ),
+        )
+        val gateway = FakeGateway(id)
+        gateway.setDeviceGroupOptIn(id.nostrPublicKey, true)
+        gateway.activeOperations.value = ops
+
+        val vm = DevicesViewModel(id.nostrPublicKey, gateway, tickIntervalMs = 0L)
+        assertNull(vm.uiState.value.feedback)
+
+        // DatabaseStateRollbackException must propagate out of retryRefresh() without ACTION_FAILED.
+        ops.nextRefreshError = DatabaseStateRollbackException("rollback on refresh")
+        assertFailsWith<DatabaseStateRollbackException> {
+            vm.retryRefresh()
+        }
+        assertFalse(vm.uiState.value.actionInProgress)
+        assertNull(vm.uiState.value.feedback)
+
+        // DatabaseStateRollbackException must propagate out of setBringHistory() without ACTION_FAILED.
+        ops.nextRefreshError = null
+        ops.nextBringHistoryError = DatabaseStateRollbackException("rollback on action")
+        assertFailsWith<DatabaseStateRollbackException> {
+            vm.setBringHistory("slot-1", false)
+        }
+        assertFalse(vm.uiState.value.actionInProgress)
+        assertNull(vm.uiState.value.feedback)
+
+        // Non-rollback exceptions still convert to ACTION_FAILED feedback cleanly.
+        ops.nextBringHistoryError = null
+        ops.nextRefreshError = IllegalStateException("transient failure")
+        assertFalse(vm.retryRefresh())
+        assertFalse(vm.uiState.value.actionInProgress)
+        assertEquals(DeviceActionFeedback.ACTION_FAILED, vm.uiState.value.feedback)
     }
 }
