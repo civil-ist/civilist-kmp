@@ -988,8 +988,9 @@ class MarmotEngine(
         restoreMutex.withLock {
             check(active) { "The profile's Marmot engine has been retired" }
             if (!restored) {
-                if (restorePreflight != null) {
+                val pendingResetInOuterTx = if (restorePreflight != null) {
                     restorePreflight.invoke()
+                    false
                 } else {
                     val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = !insideOuterTx)
                     if (!insideOuterTx) {
@@ -999,7 +1000,15 @@ class MarmotEngine(
                         recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
                         recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
                         preflightWriteCompleted = true
+                        false
+                    } else {
+                        recovery?.unlinkScrubPendingLocalReset == true
                     }
+                }
+                if (pendingResetInOuterTx) {
+                    throw IllegalStateException(
+                        "Pending local unlink reset must complete outside an enclosing transaction before MarmotEngine restore",
+                    )
                 }
                 restoreGroupsVerified(targetGroupIds = null, isolateMalformed = true)
                 val activeGroups = groupManager.activeGroupIds()
@@ -1153,10 +1162,16 @@ class MarmotEngine(
      *
      * Runs inside [scope] so [awaitDrained] and [cancelForWipe] cleanly cancel and join it.
      */
-    internal fun scheduleHistoryRecoveryPump(targetRouter: DeviceGroupRouter? = null) {
+    internal fun scheduleHistoryRecoveryPump(
+        targetRouter: DeviceGroupRouter? = null,
+        callerJob: Job? = null,
+    ) {
         val router = targetRouter ?: initializedRouter ?: deviceGroupRouter ?: return
         lifecycleLock.withLock {
             if (!active) return@withLock
+            if (callerJob != null && callerJob === historyRecoveryJob && callerJob.isCancelled) {
+                return@withLock
+            }
             if (historyRecoveryJob?.isActive == true) {
                 historyRecoveryRescheduleRequested = true
                 return@withLock
@@ -1164,16 +1179,25 @@ class MarmotEngine(
             historyRecoveryRescheduleRequested = false
             historyRecoveryJob = scope.launch {
                 var delayMs = historyRecoveryBaseDelayMsForTest.coerceAtLeast(1L)
+                var exitedCleanly = false
                 try {
                     while (active) {
                         delay(delayMs)
-                        if (!active) break
+                        if (!active) {
+                            exitedCleanly = true
+                            break
+                        }
                         val status = try {
                             router.recoverHistoryAfterRestore()
                         } catch (e: CancellationException) {
-                            throw e
+                            if (!active || coroutineContext[Job]?.isCancelled == true) {
+                                throw e
+                            }
+                            logger.w("History recovery pump hit dependency cancellation while active; retrying with backoff: ${e.message}", e)
+                            DeviceGroupHistoryStatus(hasRecoveryError = true)
                         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                             logger.w("History recovery pump stopping after rollback exception: ${e.message}", e)
+                            exitedCleanly = true
                             break
                         } catch (t: Throwable) {
                             logger.w("History recovery pump pass failed; retrying with backoff: ${t.message}", t)
@@ -1189,17 +1213,22 @@ class MarmotEngine(
                                     false
                                 }
                             }
-                            if (!shouldContinue) break
+                            if (!shouldContinue) {
+                                exitedCleanly = true
+                                break
+                            }
                         } else {
                             delayMs = (delayMs * 2L).coerceAtMost(HISTORY_RECOVERY_MAX_DELAY_MS)
                         }
                     }
+                    exitedCleanly = true
                 } finally {
                     val needsRestart = lifecycleLock.withLock {
                         if (historyRecoveryJob === coroutineContext[Job]) {
                             historyRecoveryJob = null
                         }
-                        val requested = historyRecoveryRescheduleRequested && active
+                        val workerCancelled = coroutineContext[Job]?.isCancelled == true
+                        val requested = !workerCancelled && (historyRecoveryRescheduleRequested || !exitedCleanly) && active
                         historyRecoveryRescheduleRequested = false
                         requested
                     }
@@ -1287,8 +1316,11 @@ class MarmotEngine(
         deviceGroups: com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager?,
         stores: DeviceGroupStores?,
     ) {
-        if (deviceGroups == null || stores == null) return
+        if (stores == null) return
         if (stores.currentUnlinkScrubPhase() != DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET) return
+        checkNotNull(deviceGroups) {
+            "Pending local unlink reset cannot complete without MarmotDeviceGroupManager before MarmotEngine restore"
+        }
         withStateTransition(allowDuringDeferredConvergenceReset = false) {
             deviceGroups.resetLocalCopy()
             stores.clearEpochLeafSlots()
@@ -1297,18 +1329,74 @@ class MarmotEngine(
         }
     }
 
+    internal enum class DeviceGroupReloadResult {
+        READY,
+        STALE_TARGET,
+        RETRY_FAILED,
+    }
+
     /**
-     * Reloads an evicted device group via verified full restore (MLS state, validated sender ratchet,
-     * retained epoch secrets, and subscription sync). Caller must hold [withStateTransition].
+     * Reloads or verifies the currently trusted non-unlinked device group inside [withStateTransition],
+     * checking live vs. durable state/ratchet parity, resetting & reseeding convergence, and syncing
+     * relay subscriptions before returning [DeviceGroupReloadResult.READY].
      */
-    internal suspend fun restoreEvictedGroupLocked(groupId: HexKey): Boolean {
-        if (!active) return false
-        val targetId = groupManager.getGroup(groupId)?.let { return true }
-            ?: store.listGroups().firstOrNull { it.equals(groupId, ignoreCase = true) }
-            ?: return false
-        restoreGroupFromStore(targetId)
-        manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
-        return groupManager.getGroup(targetId) != null
+    internal suspend fun restoreTrustedDeviceGroupLocked(expectedGroupId: HexKey?): DeviceGroupReloadResult {
+        if (!active) return DeviceGroupReloadResult.RETRY_FAILED
+        val stores = deviceStores ?: return DeviceGroupReloadResult.STALE_TARGET
+        val deviceGroups = manager?.deviceGroups ?: return DeviceGroupReloadResult.RETRY_FAILED
+        val trust = deviceGroups.trust()
+        if (!trust.trustsDeviceGroup || trust.unlinked || stores.isWorkScrubbedUntilRelink()) {
+            return DeviceGroupReloadResult.STALE_TARGET
+        }
+        val currentTrustedId = trust.trustedNostrGroupId ?: return DeviceGroupReloadResult.STALE_TARGET
+        if (expectedGroupId != null && !expectedGroupId.equals(currentTrustedId, ignoreCase = true)) {
+            return DeviceGroupReloadResult.STALE_TARGET
+        }
+        val targetId = store.listGroups().firstOrNull { it.equals(currentTrustedId, ignoreCase = true) }
+            ?: currentTrustedId.lowercase()
+
+        val durableStateBytes = store.load(targetId) ?: return DeviceGroupReloadResult.STALE_TARGET
+        val durableState = MlsGroupState.decodeTls(durableStateBytes)
+        val durableRatchetBytes = store.loadSenderRatchet(targetId)
+        val liveGroup = groupManager.getGroup(targetId)
+        val liveMatchesDurable = if (liveGroup == null) {
+            false
+        } else {
+            val liveState = liveGroup.saveState()
+            val liveRatchetBytes = liveGroup.exportOwnSenderRatchet()?.encodeTls()
+            val ratchetMatches = if (durableRatchetBytes == null) {
+                liveRatchetBytes == null
+            } else {
+                liveRatchetBytes != null && durableRatchetBytes.contentEquals(liveRatchetBytes)
+            }
+            liveGroup.epoch == durableState.groupContext.epoch &&
+                liveState.groupContext.groupId.contentEquals(durableState.groupContext.groupId) &&
+                liveState.groupContext.treeHash.contentEquals(durableState.groupContext.treeHash) &&
+                liveState.groupContext.confirmedTranscriptHash.contentEquals(durableState.groupContext.confirmedTranscriptHash) &&
+                ratchetMatches
+        }
+
+        if (!liveMatchesDurable) {
+            if (liveGroup != null) {
+                withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(targetId)) {
+                    groupManager.removeGroupState(targetId)
+                }
+            }
+            restoreGroupFromStore(targetId)
+        }
+
+        pendingConvergenceResetGroups += targetId.lowercase()
+        val inOuterTx = database.useWriterConnection { it.inTransaction() }
+        val flushed = flushDeferredConvergenceResetIfSafeLocked(inOuterTx = inOuterTx)
+        if (!flushed) {
+            return DeviceGroupReloadResult.RETRY_FAILED
+        }
+        manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+        return if (groupManager.getGroup(targetId) != null) {
+            DeviceGroupReloadResult.READY
+        } else {
+            DeviceGroupReloadResult.RETRY_FAILED
+        }
     }
 
     suspend fun groupFor(routingId: HexKey): MlsGroup? {

@@ -3301,7 +3301,7 @@ class DeviceGroupStores(
             val reader = TlsReader(bytes)
             val version = reader.readUint16()
             val phase = when (version) {
-                WORK_SCRUB_FENCE_LEGACY_V1 -> UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK
+                WORK_SCRUB_FENCE_LEGACY_V1 -> UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET
                 WORK_SCRUB_FENCE_VERSION -> UnlinkScrubPhase.fromCode(reader.readUint8())
                 else -> throw IllegalArgumentException("Unsupported work scrub fence snapshot: $version")
             }

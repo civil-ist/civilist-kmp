@@ -3565,9 +3565,20 @@ class DeviceGroupHistorySyncJvmTest {
             a.closeDb()
         }
 
-        // Reopen fresh engine+router on the same DB: ensureRestored MUST resume reset BEFORE restoring old group!
+        // Reopen fresh engine+router on the same DB:
+        // 1) Inside an outer transaction, cold restore MUST fail closed (restored=false) rather than opening old group.
+        // 2) Outside outer transaction, ensureRestored MUST resume reset BEFORE restoring old group!
         run {
             val dev2 = HistoryDevice(account, now = now + 5, db = openFileDb(dirA), bindDbEngine = true)
+            assertFailsWith<IllegalStateException> {
+                dev2.db.useWriterConnection { tx ->
+                    tx.immediateTransaction {
+                        dev2.engine.ensureRestored()
+                    }
+                }
+            }
+            assertTrue(dev2.manager.groupManager.activeGroupIds().isEmpty())
+
             dev2.engine.ensureRestored()
             assertNull(dev2.groups.deviceGroupNostrId(), "Startup MUST finish resetLocalCopy before restoring old group")
             assertEquals(
@@ -3576,6 +3587,31 @@ class DeviceGroupHistorySyncJvmTest {
             )
             assertTrue(dev2.stores.isWorkScrubbedUntilRelink())
             dev2.closeDb()
+        }
+
+        // Legacy v1 fence blob (2-byte version = 1) MUST decode as SCRUB_PENDING_LOCAL_RESET.
+        run {
+            val dirV1 = Files.createTempDirectory("giza-legacy-v1-fence").toFile().also { tempDirs += it }
+            val a1 = HistoryDevice(account, now = now, db = openFileDb(dirV1), bindDbEngine = true)
+            linkDevices(a1, b)
+            assertNotNull(a1.groups.deviceGroupNostrId())
+            a1.db.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(a1.owner, "work_scrub_fence", byteArrayOf(0x00, 0x01)),
+            )
+            a1.closeDb()
+
+            val a2 = HistoryDevice(account, now = now + 10, db = openFileDb(dirV1), bindDbEngine = true)
+            assertEquals(
+                DeviceGroupStores.UnlinkScrubPhase.SCRUB_PENDING_LOCAL_RESET,
+                a2.stores.currentUnlinkScrubPhase(),
+            )
+            a2.engine.ensureRestored()
+            assertNull(a2.groups.deviceGroupNostrId(), "Legacy v1 fence must resume local reset before restoring old group")
+            assertEquals(
+                DeviceGroupStores.UnlinkScrubPhase.RESET_COMPLETE_AWAITING_RELINK,
+                a2.stores.currentUnlinkScrubPhase(),
+            )
+            a2.closeDb()
         }
 
         b.closeDb()
@@ -3613,6 +3649,39 @@ class DeviceGroupHistorySyncJvmTest {
         assertFalse(a.stores.isWorkScrubbedUntilRelink(), "syncHistory must complete pending relink transition")
         assertNull(a.db.marmotDeviceGroupBlobDao().get(a.owner, "work_scrub_fence"))
         assertFalse(status.hasRecoveryError)
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun trustedReloadBoundToCurrentGenerationAndVerifiesParityAndReseedsConvergence() = runBlocking<Unit> {
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now, bindDbEngine = true)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        val trustedId = requireNotNull(a.groups.deviceGroupNostrId())
+
+        // Stale obsolete group ID MUST return STALE_TARGET and never load old incarnation.
+        val obsoleteResult = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked("ee".repeat(32))
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.STALE_TARGET, obsoleteResult)
+
+        // Cached group with matching state + clean convergence syncs subscriptions & returns READY.
+        val readyResult = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, readyResult)
+        assertTrue(trustedId in a.manager.subscriptionManager.activeGroupIds())
+
+        // If trust is unlinked/reset locally, restoreTrustedDeviceGroupLocked MUST return STALE_TARGET.
+        assertTrue(a.router.completeLocalUnlink())
+        val afterUnlinkResult = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.STALE_TARGET, afterUnlinkResult)
 
         a.closeDb()
         b.closeDb()
