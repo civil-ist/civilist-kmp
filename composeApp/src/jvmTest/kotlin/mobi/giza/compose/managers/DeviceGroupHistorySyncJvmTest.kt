@@ -4,6 +4,7 @@ import androidx.room3.Room
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaV2
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
@@ -46,6 +47,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.MarmotGroupEvent
@@ -67,6 +70,13 @@ import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.nostr.MarmotDirectMessage
+import mobi.giza.compose.nostr.media.AttachmentCrypto
+import mobi.giza.compose.nostr.media.AttachmentFetcher
+import mobi.giza.compose.nostr.media.AttachmentKeys
+import mobi.giza.compose.nostr.media.FetchContext
+import mobi.giza.compose.nostr.media.MediaLocators
+import mobi.giza.compose.nostr.media.TorrentSeeder
+import mobi.giza.compose.nostr.media.Torrents
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.OwnCommitEvent
@@ -1113,7 +1123,7 @@ class DeviceGroupHistorySyncJvmTest {
 
             assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty(), "Failed atomic commit must roll back pending delivery")
             val workAfterFail = requireNotNull(a.stores.work.load())
-            assertEquals(1, workAfterFail.owed.size, "Owed history must remain durable in DEVICE_GROUP_WORK on rollback")
+            assertEquals(1, workAfterFail.owed.size, "Owed history must remain durable in WORK on rollback")
 
             a.closeDb()
         }
@@ -1708,7 +1718,7 @@ class DeviceGroupHistorySyncJvmTest {
         val m1 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Survives transient pump error", now - 20)
         val b = HistoryDevice(account, now = now)
 
-        // Part A: Local unlink blocks stale pre-unlink work.save from resurrecting DEVICE_GROUP_WORK.
+        // Part A: Local unlink blocks stale pre-unlink work.save from resurrecting WORK.
         run {
             val a = HistoryDevice(account, now = now)
             linkDevices(a, b)
@@ -1766,6 +1776,103 @@ class DeviceGroupHistorySyncJvmTest {
             assertFalse(a.engine.deviceGroupRouter!!.state.value.historyStatus.hasRecoveryError)
             a.closeDb()
         }
+        b.closeDb()
+    }
+
+    @Test
+    fun importedHistoricalMediaRecordsNullEpochAttachmentAndDecryptsWithImportedFileKey() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "4d".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Media History Room")
+        joinReceiverToChat(a, b, chatId)
+
+        val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+        val historicalEpochSecret = ByteArray(32) { 0x42 }
+        val photo = ByteArray(2048) { ((it * 31) and 0xff).toByte() }
+        val encrypted = AttachmentCrypto.encryptForGroup(
+            plaintext = photo,
+            mediaSecret = historicalEpochSecret,
+            mediaType = "image/jpeg",
+            filename = "hist.jpg",
+        )
+        val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)
+        val cipherHashHex = encrypted.ciphertextSha256.toHexKey()
+        val blossomUrl = "https://blossom.example/$cipherHashHex"
+        val imetaTag = encrypted.imetaTag(MediaLocators.forSending(torrent.infoHash, blossomUrl))
+        val mediaReference = requireNotNull(EncryptedMediaV2.parseImetaTagOrNull(imetaTag))
+        val fileKey = EncryptedMediaV2.fileKeyOf(historicalEpochSecret, mediaReference)
+        val msgWithMedia = buildRumor(
+            pubKey = peer.pubKey.toHexKey(),
+            kind = ChatEvent.KIND,
+            content = "Historical photo",
+            createdAt = now - 30,
+            tags = arrayOf(imetaTag),
+        )
+
+        val delivery = sendDirectHistoryBundle(
+            sender = a,
+            recipient = b,
+            chatMlsGroupId = chatMlsId,
+            events = listOf(
+                HistoryEvent(
+                    event = msgWithMedia,
+                    epoch = 0L,
+                    keys = listOf(HistoryAttachmentKey(ciphertextSha256 = cipherHashHex, fileKey = fileKey.toHexKey())),
+                ),
+            ),
+        )
+        assertTrue(b.router.onGroupEvent(delivery))
+        b.router.syncHistory()
+
+        val recordedRows = b.db.chatAttachmentDao().getByMessage(msgWithMedia.id)
+        assertEquals(1, recordedRows.size, "Historical kind:9 imeta tag must be recorded in ChatAttachment")
+        val recorded = recordedRows.single()
+        assertNull(recorded.epoch, "Historical imported attachments must record epoch = null")
+        assertEquals(cipherHashHex, recorded.ciphertextSha256)
+        assertEquals(ChatAttachment.State.PENDING, recorded.state)
+
+        val importedKey = requireNotNull(b.router.importedAttachmentFileKey(chatId, cipherHashHex))
+        assertContentEquals(fileKey, importedKey)
+
+        val files = mutableMapOf<String, ByteArray>()
+        val fetcher = AttachmentFetcher(
+            seeder = object : TorrentSeeder {
+                override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) = Unit
+                override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>) = ""
+                override suspend fun unseed(infoHashHex: String) = Unit
+            },
+            fetchTorrent = { _, _, _ -> },
+            httpGet = { url -> if (url == blossomUrl) encrypted.ciphertext else null },
+            readFile = { files[it] },
+            writeFile = { path, bytes -> files[path] = bytes },
+            directory = "/media-history",
+            attachments = b.db.chatAttachmentDao(),
+            torrentTimeout = 100.milliseconds,
+            now = { Instant.fromEpochSeconds(now) },
+        )
+        val state = fetcher.fetch(
+            recorded,
+            FetchContext(
+                sender = peer.pubKey.toHexKey(),
+                members = listOf(peer.pubKey.toHexKey(), account.pubKey.toHexKey()),
+                allowedLocatorKinds = setOf(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1),
+                defaultBlossomEndpoints = emptyList(),
+                keys = AttachmentKeys.Group(mediaSecrets = emptyList(), fileKeys = listOf(importedKey)),
+                messageExpiresAt = null,
+            ),
+        )
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        val refreshed = b.db.chatAttachmentDao().getByMessage(msgWithMedia.id).single()
+        assertEquals(ChatAttachment.State.AVAILABLE, refreshed.state)
+        val localPath = requireNotNull(refreshed.localPath)
+        assertContentEquals(photo, files[localPath])
+
+        a.closeDb()
         b.closeDb()
     }
 }

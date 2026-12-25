@@ -1,8 +1,10 @@
 package mobi.giza.compose.ui.composable
 
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.ui.composable.navigation.routes.DevicesRoute
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import androidx.compose.material.icons.filled.Link
+import mobi.giza.compose.resources.link_previews
+import mobi.giza.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
 import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.resources.disappearing_messages
@@ -421,6 +423,29 @@ fun ActiveProfileScreen(
                                 }
                             }
 
+                            // Whether what this profile writes carries a preview of its first
+                            // link. docs/link-previews.md, Phase 5.
+                            if (canSign) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            LinkPreviewSettingsRoute(activeUserPublicKey = activeUserPublicKey)
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Link,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.link_previews))
+                                }
+                            }
+
                             // Receipts between Giza devices, off until turned on.
                             // docs/delivery-receipts.md, Phase 7e.
                             if (canSign) item {
@@ -444,7 +469,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && hasLocalSecret && ExperimentalFeatures.deviceGroupsDogfoodUi) item {
+                            if (canSign && hasLocalSecret) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(
@@ -483,7 +508,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && ExperimentalFeatures.hermesProfiles) item {
+                            if (canSign) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(

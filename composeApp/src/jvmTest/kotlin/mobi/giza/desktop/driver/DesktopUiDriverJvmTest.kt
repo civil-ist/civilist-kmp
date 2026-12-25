@@ -49,8 +49,10 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -398,6 +400,42 @@ class DesktopUiDriverJvmTest {
             }
         } finally {
             appDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `quit flushes response before onQuitRequested closes server`() {
+        repeat(20) { attempt ->
+            val dir = Files.createTempDirectory(Path.of("/tmp"), "giza-quit-")
+            if (isPosixFilesystem) {
+                Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
+            }
+            val sock = dir.resolve("ui.sock")
+            val surface = HeadlessUiDriverSurface(width = 320, height = 240) { Text("x") }
+            val quitCalls = AtomicInteger(0)
+            val quitInvoked = CountDownLatch(1)
+            lateinit var server: UiDriverServer
+            val controller = UiDriverController(
+                surface = surface,
+                onQuitRequested = {
+                    quitCalls.incrementAndGet()
+                    server.close()
+                    quitInvoked.countDown()
+                },
+            )
+            server = UiDriverServer(socketPath = sock, controller = controller)
+            try {
+                server.start()
+                val resp = send(sock, DriverRequest(cmd = "quit"))
+                assertTrue(resp.ok, "attempt $attempt quit response was not ok: ${resp.error}")
+                assertTrue(quitInvoked.await(5, TimeUnit.SECONDS), "attempt $attempt should invoke onQuitRequested")
+                assertEquals(1, quitCalls.get(), "attempt $attempt should invoke onQuitRequested exactly once")
+            } finally {
+                runCatching { server.close() }
+                runCatching { surface.close() }
+                runCatching { Files.deleteIfExists(sock) }
+                runCatching { dir.toFile().deleteRecursively() }
+            }
         }
     }
 

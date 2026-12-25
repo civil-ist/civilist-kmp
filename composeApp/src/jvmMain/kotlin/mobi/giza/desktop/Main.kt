@@ -41,7 +41,6 @@ import kotlinx.coroutines.withContext
 import mobi.giza.compose.GizaApp
 import mobi.giza.compose.GizaGlobal
 import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.notifications.DesktopNotifier
 import mobi.giza.compose.resources.still_running
 import mobi.giza.compose.resources.still_running_detail
@@ -96,7 +95,7 @@ fun main() {
             // the process is what receives, so the window is only one way of looking at it. Some Linux
             // sessions have no tray, and there closing quits, as it always did.
             // docs/notifications-and-background-sync.md, Phase 12.
-            val trayAvailable = remember { ExperimentalFeatures.backgroundSync && SystemTray.isSupported() }
+            val trayAvailable = remember { SystemTray.isSupported() }
             val trayState = rememberTrayState()
             var windowVisible by remember { mutableStateOf(true) }
             var toldStillRunning by remember { mutableStateOf(false) }

@@ -63,7 +63,25 @@ data class LocalChatMessage(
         entityColumns = ["chatMessageId"]
     )
     val recipients: List<mobi.giza.compose.database.model.ChatMessageRecipient> = emptyList(),
+
+    /** A link preview carried in a Marmot rumor (docs/link-previews.md, Phase 3). */
+    @Relation(
+        parentColumns = ["marmotInnerEventId"],
+        entityColumns = ["marmotInnerEventId"]
+    )
+    val marmotLinkPreview: mobi.giza.compose.database.model.ChatLinkPreview? = null,
+
+    /** A link preview carried in a NIP-17 rumor. */
+    @Relation(
+        parentColumns = ["giftWrapPayloadId"],
+        entityColumns = ["giftWrapPayloadId"]
+    )
+    val giftWrapLinkPreview: mobi.giza.compose.database.model.ChatLinkPreview? = null,
 ) {
+    /** The preview to draw under this line, from whichever rumor it came in. */
+    val linkPreview: mobi.giza.compose.database.model.ChatLinkPreview?
+        get() = marmotLinkPreview ?: giftWrapLinkPreview
+
     /**
      * True when no relay accepted this message and every queued broadcast request ended in a
      * terminal [BroadcastStatus.REJECTED] refusal (e.g., `blocked:`, `invalid:`, `restricted:`).
@@ -89,6 +107,14 @@ data class LocalChatMessage(
             sharedEventId = chatMessage.marmotGroupEventId,
             acceptedEventIds = acceptedEventIds,
             attempts = attempts,
+            // An own NIP-17 line linked to a wrap with no send attempt here came in from a relay:
+            // another device of the user's wrote it. A line this device sent gets its attempts in
+            // the same step that links it. A Marmot line's link is to its kind 445, and says
+            // nothing of the kind.
+            arrivedFromRelay = chatMessage.isUserMessage &&
+                chatMessage.giftWrapPayloadId != null &&
+                chatMessage.marmotGroupEventId == null &&
+                chatMessageNostrEventRelation != null,
         )
 
     /** Where each recipient's copy has got to, for the message info sheet. */

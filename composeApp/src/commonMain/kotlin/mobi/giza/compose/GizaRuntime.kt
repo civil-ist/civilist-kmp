@@ -110,7 +110,6 @@ class GizaRuntime(
     private val identityTransitions = IdentityTransitionCoordinator(
         activeIdentity = activeIdentity,
         databaseProvider = { auxDatabaseManager.auxDatabase },
-        deviceGroupsEnabled = { ExperimentalFeatures.deviceGroupsDogfoodUi },
         loadInitialOptIns = { deviceGroupOptInStore.loadOptedInPublicKeys() },
         persistOptIn = { publicKey, enabled -> deviceGroupOptInStore.setOptedIn(publicKey, enabled) },
         engineFactory = { owner, identity, database ->
@@ -137,7 +136,10 @@ class GizaRuntime(
                         keyPackageStore = stores.keyPackageRotation,
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,
-                        scope = engineScope,
+                        // MarmotEngine owns the single convergence settler on engineScope under
+                        // stateTransitionMutex so background settlement never bypasses the unified
+                        // lock order (DeviceGroupRouter.mutex -> stateTransitionMutex -> Room writer).
+                        scope = null,
                         deviceGroupConfig = MarmotDeviceGroupConfig(
                             trustStore = stores.trust,
                             privateKeyPackageStore = stores.privateKeyPackages,
@@ -146,9 +148,10 @@ class GizaRuntime(
                                 chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
                                     .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
                             },
+                            workStore = stores.work,
+                            outboxStore = stores.outbox,
                             client = "Giza",
                             platform = platform.devicePlatformLabel,
-                            workStore = stores.work,
                         ),
                     )
                 },
@@ -173,7 +176,6 @@ class GizaRuntime(
             activeDeviceGroupRouter.flatMapLatest { router -> router?.state ?: flowOf(null) },
         ) { identity, optedIn, snapshot ->
             if (
-                !ExperimentalFeatures.deviceGroupsDogfoodUi ||
                 identity == null ||
                 !identity.supportsDeviceGroups ||
                 !identity.nostrPublicKey.equals(normalized, ignoreCase = true) ||
@@ -240,7 +242,14 @@ class GizaRuntime(
     }
 
     val chatRepository: DatabaseChatRepository by lazy {
-        DatabaseChatRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
+        DatabaseChatRepository(
+            database = auxDatabaseManager.auxDatabase,
+            ioScope,
+            activeIdentity = activeIdentity,
+            // A room deleted by hand takes its files with it (docs/p2p-media-webtorrent.md, D9), in
+            // the process's scope: the screen that asked is already leaving.
+            onAttachmentsDeleted = { gone -> attachmentSweeper.remove(gone).kept },
+        )
     }
 
     val dkgRepository: DatabaseDkgRepository by lazy {
@@ -346,10 +355,68 @@ class GizaRuntime(
      */
     val disappearing: Job by lazy {
         ioScope.launch {
-            DisappearingMessageSweeper.run(auxDatabaseManager.auxDatabase, ProtocolRetention) { swept ->
-                notificationDispatcher.withdraw(swept.messageIds)
-            }
+            DisappearingMessageSweeper.run(
+                database = auxDatabaseManager.auxDatabase,
+                retention = ProtocolRetention,
+                onSwept = { swept -> notificationDispatcher.withdraw(swept.messageIds) },
+                alongside = { now -> attachmentSweeper.sweep(now) },
+            )
         }
+    }
+
+    /**
+     * Files in chat, for the identity running (docs/p2p-media-webtorrent.md, Phase 8): the
+     * transfer engine, sending, and fetching what arrives. Kept beside the database, in the app's
+     * own storage.
+     */
+    val media: mobi.giza.compose.nostr.media.MediaRuntime by lazy {
+        val root = mobi.giza.compose.database.builder.PlatformDatabaseBuilder.getDatabaseKeyDirectory(gizaGlobal.platformContext)
+        mobi.giza.compose.nostr.media.MediaRuntime(
+            database = auxDatabaseManager.auxDatabase,
+            chatRepository = chatRepository,
+            publishTransport = { synchronization.relaysSocketManager },
+            directory = root.resolve(MEDIA_DIRECTORY).toString(),
+            scope = ioScope,
+            // Every Blossom fetch, upload and delete goes through the client remote media does:
+            // `https` to public hosts, DNS pinned, redirects checked, a byte ceiling, timeouts.
+            http = blossomHttp,
+        )
+    }
+
+    /** The hardened client a file's Blossom copy goes through (docs/p2p-media-webtorrent.md, D5). */
+    private val blossomHttp: io.ktor.client.HttpClient by lazy {
+        mobi.giza.compose.network.SafeRemoteMediaHttpClient.createBlossomClient()
+    }
+
+    /** [media], running for whichever identity is active. Started on first read, beside [disappearing]. */
+    val files: Job by lazy {
+        ioScope.launch { media.run(activeIdentity) }
+    }
+
+    /**
+     * What a file in chat leaves behind when its message expires or its seeding ends
+     * (docs/p2p-media-webtorrent.md, Phase 7), swept on the disappearing-messages clock: the
+     * torrent the engine runs, the ciphertext it seeds and the decrypted file, this device's
+     * Blossom copies, and the rows.
+     */
+    private val attachmentSweeper: mobi.giza.compose.nostr.media.AttachmentSweeper by lazy {
+        val uploader = mobi.giza.compose.nostr.media.BlossomUploader(blossomHttp)
+        mobi.giza.compose.nostr.media.AttachmentSweeper(
+            attachments = auxDatabaseManager.auxDatabase.chatAttachmentDao(),
+            directory = media.directory,
+            deleteFile = { path -> okio.FileSystem.SYSTEM.delete(with(okio.Path.Companion) { path.toPath() }, mustExist = false) },
+            deleteBlossom = uploader::delete,
+            stopTorrent = media::stopTorrent,
+            listFiles = { dir ->
+                val path = with(okio.Path.Companion) { dir.toPath() }
+                okio.FileSystem.SYSTEM.listOrNull(path).orEmpty().mapNotNull { file ->
+                    val modified = okio.FileSystem.SYSTEM.metadataOrNull(file)?.takeIf { it.isRegularFile }?.lastModifiedAtMillis
+                    modified?.let { file.toString() to it }
+                }
+            },
+            cleanups = auxDatabaseManager.auxDatabase.mediaCleanupDao(),
+            torrents = auxDatabaseManager.auxDatabase.torrentCleanupDao(),
+        )
     }
 
     /**
@@ -400,6 +467,9 @@ class GizaRuntime(
 
     companion object {
         private const val TAG = "GizaRuntime"
+
+        /** Where files in chat are kept, under the app's own storage. */
+        private const val MEDIA_DIRECTORY = "media"
 
         @OptIn(ExperimentalAtomicApi::class)
         private val instance = ProcessSingleton<GizaRuntime>()
@@ -494,7 +564,6 @@ internal class ProcessSingleton<T : Any> {
 internal class IdentityTransitionCoordinator(
     private val activeIdentity: MutableStateFlow<Identity?>,
     private val databaseProvider: () -> GizaDatabase,
-    private val deviceGroupsEnabled: () -> Boolean = { ExperimentalFeatures.deviceGroups },
     private val loadInitialOptIns: (() -> Set<String>)? = null,
     private val persistOptIn: ((String, Boolean) -> Unit)? = null,
     private val engineFactory: (owner: String, identity: Identity, database: GizaDatabase) -> MarmotEngine,
@@ -565,7 +634,7 @@ internal class IdentityTransitionCoordinator(
     private fun transitionActiveIdentityLocked(identity: Identity?) {
         val optedIn = ensureOptInsLoadedLocked()
         val owner = identity?.nostrPublicKey?.takeIf {
-            deviceGroupsEnabled() && it.lowercase() in optedIn && identity.supportsDeviceGroups
+            it.lowercase() in optedIn && identity.supportsDeviceGroups
         }
         val factory: ((GizaDatabase) -> MarmotEngine)? = if (owner != null && identity != null) {
             { database -> engineFactory(owner, identity, database) }

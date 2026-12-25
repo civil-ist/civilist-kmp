@@ -1,9 +1,12 @@
 package mobi.giza.compose.ui.view.model
 
+import com.vitorpamplona.marmot.groups.currentGroupState
+
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,12 +20,16 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.NegentropySynchronizeRequest
 import mobi.giza.compose.database.model.Participant
@@ -55,8 +62,39 @@ class ChatMessageListViewModel(
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
     val dkgRepository: DkgRepository,
+    /** Files in chat, or null where none run: a preview, or the feature off (docs/p2p-media-webtorrent.md, Phase 8). */
+    val transfers: mobi.giza.compose.nostr.media.AttachmentTransfers? = null,
 ): ViewModel() {
     val logger = Logger.withTag(TAG)
+
+    /** Each message's files, by the message's event id ([ChatReactions.targetEventIdFor]), in their order. */
+    var attachmentsByEventId: Map<HexKey, List<mobi.giza.compose.database.model.ChatAttachment>> by mutableStateOf(emptyMap())
+        private set
+
+    /** What each running torrent is doing, by infohash: peers, and how far a fetch has got (D13). */
+    var transferProgress: Map<String, mobi.giza.compose.nostr.media.TorrentProgress> by mutableStateOf(emptyMap())
+        private set
+
+    /** Whether a file is being sent from this screen, so the composer can say so and not take a second. */
+    var isSendingFile: Boolean by mutableStateOf(false)
+        private set
+
+    /** Whether files can be sent from this screen: they run in this build, for this identity. */
+    val canSendFiles: Boolean get() = transfers != null
+
+    /**
+     * Whether this person has sent a file in this chat: until they have, the composer says what
+     * peer to peer costs before the picker opens (D12).
+     */
+    /** [message]'s files, keyed as its reactions are: the inner event id, or the rumor's. */
+    fun attachmentsOf(message: LocalChatMessage): List<mobi.giza.compose.database.model.ChatAttachment> =
+        ChatReactions.targetEventIdFor(message.chatMessage)?.let { attachmentsByEventId[it.lowercase()] }.orEmpty()
+
+    /** Whether [message] is files with no words of its own, which have nothing to show but the files. */
+    fun isFileMessageWithoutCaption(message: LocalChatMessage): Boolean =
+        message.chatMessage.content.isBlank() && attachmentsOf(message).isNotEmpty()
+
+    val hasSentAFileHere: Boolean get() = attachmentsByEventId.values.any { files -> files.any { it.isOwn } }
     var chatMessageListUIState: ChatMessageListUIState by mutableStateOf(initialChatMessageListUIState)
         private set
 
@@ -81,6 +119,10 @@ class ChatMessageListViewModel(
     var deliveryInfoFor: Long? by mutableStateOf(null)
         private set
 
+    /** The note to self waiting on the person to confirm its deletion (docs/notes-to-self.md, D8). */
+    var confirmingDeletionOf: ChatMessage? by mutableStateOf(null)
+        private set
+
     /** The root `marmotInnerEventId` of the currently open Slack-style thread pane, or null. */
     var activeThreadRootEventId: HexKey? by mutableStateOf(null)
         private set
@@ -100,6 +142,57 @@ class ChatMessageListViewModel(
     /** Message for which the inline quoted-reply composer banner is active, or null. */
     var replyingToMessage: LocalChatMessage? by mutableStateOf(null)
         private set
+
+    /**
+     * The preview of the first link in the draft, made by this device and sent inside the
+     * message. docs/link-previews.md, D9. Nothing is fetched unless the identity generates
+     * previews and the platform can fetch them safely (D7, D8).
+     */
+    val linkPreviewComposer = mobi.giza.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> mobi.giza.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
+    /** The thread pane's own, so a draft in each keeps its own preview (Phase 6). */
+    val threadLinkPreviewComposer = mobi.giza.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> mobi.giza.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
+    /** Whether the one-time notice that the site sees this device's IP address is still due (D7). */
+    var linkPreviewNoticeDue: Boolean by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            chatRepository.observeChatPreferences(localChatRoom.chatRoom.userPublicKey).collect { preferences ->
+                val canFetch = mobi.giza.compose.network.LinkPreviewFetcher.availability() ==
+                    mobi.giza.compose.network.LinkPreviewFetcher.Availability.Available
+                linkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                threadLinkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                linkPreviewNoticeDue = !preferences.linkPreviewNoticeAnswered
+            }
+        }
+    }
+
+    /** The notice's two buttons: *Turn off* ([turnOff]) or *OK*. Either way it is not shown again. */
+    fun answerLinkPreviewNotice(turnOff: Boolean) {
+        linkPreviewNoticeDue = false
+        if (turnOff) {
+            linkPreviewComposer.setEnabled(false)
+            threadLinkPreviewComposer.setEnabled(false)
+        }
+        val persistenceScope = GizaRuntime.current()?.ioScope ?: viewModelScope
+        persistenceScope.launch(Dispatchers.IO + NonCancellable) {
+            try {
+                chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Logger.w(t) { "Failed to persist link preview notice decision" }
+            }
+        }
+    }
 
     /** Session-recent emojis picked in this conversation, newest first. */
     var recentEmojis: List<String> by mutableStateOf(emptyList())
@@ -289,6 +382,45 @@ class ChatMessageListViewModel(
      * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
      * D7), and tells [onDone] how many attempts were queued or any failure.
      */
+    /**
+     * Writes [text] as a new note to self (docs/notes-to-self.md, D11). The words only: a reply tag
+     * would point at a message in another room, which the notes room can never resolve.
+     */
+    fun saveToNotes(text: String, onDone: (Result<Unit>) -> Unit) {
+        openMessageActionsFor = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val notes = checkNotNull(chatRepository.createNip17ChatRoom(localChatRoom.chatRoom.userPublicKey, emptyList())) {
+                    "No notes room"
+                }
+                chatRepository.sendChatMessage(text = text, localChatRoom = notes)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                logger.e("Could not save to notes to self", it)
+            }
+            onDone(result)
+        }
+    }
+
+    fun askToDelete(chatMessage: ChatMessage?) {
+        confirmingDeletionOf = chatMessage
+        openMessageActionsFor = null
+    }
+
+    /** Deletes the note being confirmed, on this device and, by a kind 5, on the user's others. */
+    fun deleteConfirmedNote(onDone: (Result<Boolean>) -> Unit) {
+        val note = confirmingDeletionOf ?: return
+        confirmingDeletionOf = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { chatRepository.deleteNoteToSelf(localChatRoom, note) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger.e("Could not delete note ${note.id}", it)
+                }
+            onDone(result)
+        }
+    }
+
     fun sendAgain(chatMessageId: Long, onDone: (Result<Int>) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { chatRepository.sendAgain(chatMessageId) }
@@ -371,6 +503,7 @@ class ChatMessageListViewModel(
         observeParticipants()
         observeChatRoomFeed()
         observeReactions()
+        observeAttachments()
         observeNip17RumorAliases()
         observeProposalsAwaitingYou()
         observeCeremoniesAwaitingYou()
@@ -421,7 +554,7 @@ class ChatMessageListViewModel(
                             } else {
                                 local.items.firstNotNullOfOrNull { item ->
                                     Event.fromJsonOrNull(item.unsignedEventJson)
-                                        ?.let { ProposedEvent.summarize(it) }
+                                        ?.let { ProposedEvent.summarize(it, currentMediaPolicy = { localChatRoom.chatRoom.toMlsGroup()?.currentGroupState()?.encryptedMedia }) }
                                 }
                             },
                             eventCount = local.items.size
@@ -581,6 +714,82 @@ class ChatMessageListViewModel(
         emojiPickerTargetMessage = null
     }
 
+    private fun observeAttachments() {
+        viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.observeChatAttachments(localChatRoom.chatRoom.id)
+                .distinctUntilChanged()
+                .collect { rows -> attachmentsByEventId = rows.groupBy { it.messageEventId.lowercase() } }
+        }
+        val transfers = transfers ?: return
+        // The engine has no stream of its own, so the screen asks while it is open, and only
+        // while something is moving or being served.
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                val busy = attachmentsByEventId.values.any { files ->
+                    files.any { it.state == mobi.giza.compose.database.model.ChatAttachment.State.FETCHING || it.seedingEndsAt != null }
+                }
+                transferProgress = if (busy) runCatching { transfers.progress() }.getOrDefault(emptyMap()) else emptyMap()
+                kotlinx.coroutines.delay(TRANSFER_POLL_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * Sends [file] with what is in the composer as its caption. [onDone] gets null once it is
+     * queued, or the reason it could not be sent.
+     */
+    fun sendFile(
+        file: mobi.giza.compose.nostr.media.OutgoingFile,
+        textFieldState: TextFieldState,
+        /** The thread it is sent in, from the thread's own composer; null in the room's. */
+        threadRootEventId: HexKey? = null,
+        onDone: (String?) -> Unit,
+    ) {
+        val transfers = transfers ?: return onDone(null)
+        if (isSendingFile) return
+        // A file is keyed for the whole group (encrypted-media-v2), so one sent to one member
+        // would be one every member can open: it is refused rather than sent where it was not
+        // meant to go.
+        if (threadRootEventId == null && directMessageRecipient != null) return onDone(FILES_ARE_NOT_PRIVATE)
+        val replyTarget = if (threadRootEventId == null) replyingToMessage else null
+        val replyTo = mobi.giza.compose.nostr.media.AttachmentReply(
+            eventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+            messageId = replyTarget?.chatMessage?.id,
+            threadRootEventId = threadRootEventId?.let { ChatThreads.normalizeEventIdOrNull(it) },
+        ).takeIf { it.eventId != null || it.threadRootEventId != null }
+        isSendingFile = true
+        // The caption is taken now, and the field cleared now: an upload takes a while, and what
+        // is typed meanwhile is the next message, not this one's caption to be wiped with it.
+        val draft = textFieldState.text.toString()
+        val caption = draft.trim()
+        textFieldState.clearText()
+        viewModelScope.launch(Dispatchers.IO) {
+            val failure = runCatching { transfers.send(localChatRoom, file, caption, replyTo) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else logger.w(throwable = it) { "Could not send a file" } }
+                .exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                isSendingFile = false
+                if (failure == null) {
+                    if (replyTarget != null && replyingToMessage?.chatMessage?.id == replyTarget.chatMessage.id) replyingToMessage = null
+                } else if (textFieldState.text.isEmpty()) {
+                    // Not sent: the caption comes back, unless something new was typed over it.
+                    textFieldState.setTextAndPlaceCursorAtEnd(draft)
+                }
+                onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" })
+            }
+        }
+    }
+
+    /** Asks again for a file no source had. */
+    fun retryAttachment(attachment: mobi.giza.compose.database.model.ChatAttachment) {
+        val transfers = transfers ?: return
+        viewModelScope.launch(Dispatchers.IO) { transfers.retry(attachment) }
+    }
+
+    /** The decrypted file's bytes, for saving it elsewhere; null when it is not on this device. */
+    suspend fun readAttachment(attachment: mobi.giza.compose.database.model.ChatAttachment): ByteArray? =
+        withContext(Dispatchers.IO) { transfers?.read(attachment) }
+
     private fun observeReactions() {
         if (reactionsObserver != null) return
         reactionsObserver = viewModelScope.launch(Dispatchers.IO) {
@@ -668,6 +877,27 @@ class ChatMessageListViewModel(
                 )
             }
 
+            if (localChatRoom.isNotesToSelf) {
+                // A note to self is kept, so it can be older than anything the inbox's bound
+                // reaches on a new device (docs/notes-to-self.md, Phase 0, check 6).
+                val userPublicKey = localChatRoom.chatRoom.userPublicKey
+                val historyFilter = Nip17Filters.history(userPublicKey)
+                nostrRepository.queueNegentropySynchronizeRequest(
+                    chatRepository.getDmRelaysForPublicKey(userPublicKey).map { relay ->
+                        NegentropySynchronizeRequest(
+                            id = NegentropySynchronizeRequest.computeId(
+                                relayURL = relay.url,
+                                synchronizationFilter = historyFilter,
+                            ),
+                            purpose = "notes-history",
+                            synchronizationFilter = historyFilter,
+                            relayURL = relay.url,
+                            level = 0,
+                        )
+                    }
+                )
+            }
+
             if (localChatRoom.chatRoom.mlsGroupState == null) {
                 localChatRoom.localParticipants.filter { it.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey }.forEach { recipients ->
 
@@ -724,26 +954,23 @@ class ChatMessageListViewModel(
             // second message cannot inherit the first one's audience or quoted reply.
             val recipient = directMessageRecipient
             val replyTarget = if (recipient == null) replyingToMessage else null
+            // Only a preview that is ready, and still for the text's first link. Sending
+            // never waits for one (docs/link-previews.md, D9).
+            val linkPreview = linkPreviewComposer.previewFor(text)
             textFieldState.clearText()
             directMessageRecipient = null
             replyingToMessage = null
+            linkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
-                if (replyTarget != null) {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                        replyToEventId = ChatReactions.targetEventIdFor(replyTarget.chatMessage),
-                        replyToMessageId = replyTarget.chatMessage.id,
-                    )
-                } else {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                    )
-                }
+                chatRepository.sendChatMessage(
+                    text = text,
+                    localChatRoom = localChatRoom,
+                    directMessageRecipientPublicKey = recipient?.participantPublicKey,
+                    replyToEventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+                    replyToMessageId = replyTarget?.chatMessage?.id,
+                    linkPreview = linkPreview,
+                )
             }
         }
     }
@@ -752,7 +979,9 @@ class ChatMessageListViewModel(
         val normalizedRoot = ChatThreads.normalizeEventIdOrNull(rootEventId) ?: return
         if (textFieldState.text.isNotBlank()) {
             val text = textFieldState.text.toString()
+            val linkPreview = threadLinkPreviewComposer.previewFor(text)
             textFieldState.clearText()
+            threadLinkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
                 chatRepository.sendChatMessage(
@@ -760,6 +989,9 @@ class ChatMessageListViewModel(
                     localChatRoom = localChatRoom,
                     directMessageRecipientPublicKey = null,
                     threadRootEventId = normalizedRoot,
+                    replyToEventId = null,
+                    replyToMessageId = null,
+                    linkPreview = linkPreview,
                 )
             }
         }
@@ -790,6 +1022,12 @@ class ChatMessageListViewModel(
     companion object {
         const val TAG = "ChatMessageListViewModel"
 
+        /** Why a file cannot go to one member: a reason, as a send's failure is. */
+        const val FILES_ARE_NOT_PRIVATE = "a file cannot be sent privately to one member yet"
+
+        /** How often the screen asks the engine how its transfers are going. */
+        private const val TRANSFER_POLL_MILLIS = 2_000L
+
         fun factory(
             initialChatMessageListUIState: ChatMessageListUIState = ChatMessageListUIState.Loading,
             localChatRoom: LocalChatRoom,
@@ -797,6 +1035,7 @@ class ChatMessageListViewModel(
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository,
             dkgRepository: DkgRepository,
+            transfers: mobi.giza.compose.nostr.media.AttachmentTransfers? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatMessageListViewModel(
@@ -806,6 +1045,7 @@ class ChatMessageListViewModel(
                     chatRepository = chatRepository,
                     frostSigningRepository = frostSigningRepository,
                     dkgRepository = dkgRepository,
+                    transfers = transfers,
                 )
             }
         }

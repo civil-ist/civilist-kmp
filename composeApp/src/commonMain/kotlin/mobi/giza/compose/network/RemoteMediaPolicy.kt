@@ -26,6 +26,12 @@ data class RemoteMediaPreferences(
 object RemoteMediaPolicy {
     const val MAX_URL_LENGTH = 2048
     const val MAX_IMAGE_RESPONSE_BYTES = 10L * 1024L * 1024L
+
+    /** A link preview reads at most this much of a page, and stops at `</head>` before it. */
+    const val MAX_PAGE_RESPONSE_BYTES = 512L * 1024L
+
+    /** A link preview's image is not fetched past this; the preview goes without one. */
+    const val MAX_PREVIEW_IMAGE_RESPONSE_BYTES = 2L * 1024L * 1024L
     const val MAX_REDIRECTS = 3
     const val CONNECT_TIMEOUT_MS = 10_000L
     const val REQUEST_TIMEOUT_MS = 15_000L
@@ -357,7 +363,12 @@ object RemoteMediaPolicy {
     fun validateRemoteMediaUrlOrNull(raw: String?): String? {
         val trimmed = raw?.trim() ?: return null
         if (trimmed.isEmpty() || trimmed.length > MAX_URL_LENGTH) return null
-        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f || it == '\\' }) return null
+        val authority = trimmed.substringAfter("://", missingDelimiterValue = "")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+        if ('@' in authority || !hasValidOptionalPort(authority)) return null
         val parsed = try {
             Url(trimmed)
         } catch (_: Exception) {
@@ -371,12 +382,38 @@ object RemoteMediaPolicy {
         return trimmed
     }
 
+    internal fun hasValidOptionalPort(authority: String): Boolean {
+        val portToken = if (authority.startsWith('[')) {
+            val closing = authority.indexOf(']')
+            if (closing < 0) return false
+            val afterBracket = authority.substring(closing + 1)
+            if (afterBracket.isEmpty()) return true
+            if (!afterBracket.startsWith(':')) return false
+            afterBracket.substring(1)
+        } else {
+            val colon = authority.indexOf(':')
+            if (colon < 0) return true
+            if (authority.indexOf(':', colon + 1) >= 0) return false
+            authority.substring(colon + 1)
+        }
+        if (portToken.isEmpty() || !portToken.all { it in '0'..'9' }) return false
+        val port = portToken.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
+
     fun isAllowedMediaContentType(contentType: String?): Boolean {
         val raw = contentType?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val mime = raw.substringBefore(';').trim().lowercase()
         return mime.startsWith("image/") ||
             mime == "application/octet-stream" ||
             mime == "binary/octet-stream"
+    }
+
+    /** HTML, the only thing a link preview reads a page as. docs/link-previews.md, D6. */
+    fun isAllowedPageContentType(contentType: String?): Boolean {
+        val raw = contentType?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val mime = raw.substringBefore(';').trim().lowercase()
+        return mime == "text/html" || mime == "application/xhtml+xml"
     }
 
     fun isResponseContentLengthWithinLimit(contentLength: Long?): Boolean =

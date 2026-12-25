@@ -106,6 +106,14 @@ sealed interface ChatRoomDetailUIState {
          */
         val canGovern: Boolean = false,
         /**
+         * "Allow peer-to-peer files", as the group's signed media policy says it, or null where
+         * there is no such setting to show: a legacy room, or the feature off.
+         * docs/p2p-media-webtorrent.md, D6.
+         */
+        val peerToPeerFiles: Boolean? = null,
+        /** Whether a change to the room's settings needs the group's signature: a governed room. */
+        val settingsNeedGroupSignature: Boolean = false,
+        /**
          * Whether the room takes new members: a Marmot room with a threshold key
          * behind it, still open. A one-to-one chat and a group its creator runs
          * alone take none -- inviting a third person is how one would become a
@@ -181,10 +189,33 @@ sealed interface ChatRoomDetailUIState {
          * two is not news. docs/remove-convenient-groups.md, Phase 5.
          */
         val soleAdminName: String? = null,
+        /**
+         * Whether this room requires `marmot.group.account-devices.v1` (`0x800d`), is eligible
+         * to turn it on, or why it cannot synchronize across linked devices.
+         */
+        val multiDeviceStatus: MultiDeviceRoomStatus = MultiDeviceRoomStatus.NotApplicable,
     ): ChatRoomDetailUIState
 
     data class Error(
         val message: String
     ): ChatRoomDetailUIState
     data object Loading: ChatRoomDetailUIState
+}
+
+sealed interface MultiDeviceRoomStatus {
+    data object NotApplicable : MultiDeviceRoomStatus
+
+    data object LegacyUnsynchronized : MultiDeviceRoomStatus
+
+    data object Active : MultiDeviceRoomStatus
+
+    data class EligibleForAdmin(val governed: Boolean) : MultiDeviceRoomStatus
+
+    data class Unavailable(val reason: Reason) : MultiDeviceRoomStatus {
+        enum class Reason {
+            NOT_ADMIN,
+            MEMBERS_NOT_READY,
+            DEVICE_LIMIT_EXCEEDED,
+        }
+    }
 }

@@ -7,6 +7,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.model.NostrEvent
@@ -36,10 +37,13 @@ class DeviceGroupMarmotPublisher(
         var accepted = false
         try {
             withTimeout((RelayPool.PUBLISH_TIMEOUT * 2).milliseconds) {
-                transport.publishEvent(wire, targets).take(targets.size).collect { result ->
-                    val ok = result.result as? NostrIncomingMessage.OkMessage
-                    if (result.error == null && ok?.success == true) accepted = true
-                }
+                val firstAccepted = transport.publishEvent(wire, targets)
+                    .take(targets.size)
+                    .firstOrNull { result ->
+                        val ok = result.result as? NostrIncomingMessage.OkMessage
+                        result.error == null && ok?.success == true
+                    }
+                accepted = firstAccepted != null
             }
         } catch (_: TimeoutCancellationException) {
             // An accept that arrived before the timeout still counts.

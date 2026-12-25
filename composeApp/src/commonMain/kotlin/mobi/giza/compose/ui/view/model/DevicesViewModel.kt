@@ -33,6 +33,8 @@ import mobi.giza.compose.ui.view.state.DeviceGroupOperations
 import mobi.giza.compose.ui.view.state.DevicesUIState
 import mobi.giza.compose.ui.view.state.RuntimeDeviceGroupGateway
 
+private const val DEFAULT_NEW_DEVICE_LABEL = "Linked device"
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class DevicesViewModel(
     private val profilePublicKey: String,
@@ -70,16 +72,14 @@ class DevicesViewModel(
         val selectedSlot = values[4] as HexKey?
         val currentFeedback = values[5] as DeviceActionFeedback?
 
-        val dogfoodAvailable = gateway.isDogfoodUiAvailable()
         val matches = matchesProfile(identity)
         val eligible = matches && identity?.supportsDeviceGroups == true
-        val optedIn = eligible && dogfoodAvailable && optedInKeys.any { it.equals(normalizedProfileKey, ignoreCase = true) }
+        val optedIn = eligible && optedInKeys.any { it.equals(normalizedProfileKey, ignoreCase = true) }
         val filteredSnapshot = snapshot?.takeIf {
             optedIn && it.ownerPublicKey.equals(normalizedProfileKey, ignoreCase = true)
         }
         DevicesUIState(
             profilePublicKey = profilePublicKey,
-            dogfoodUiAvailable = dogfoodAvailable,
             isEligibleForDeviceGroups = eligible,
             isOptedIn = optedIn,
             snapshot = filteredSnapshot,
@@ -92,7 +92,6 @@ class DevicesViewModel(
         started = SharingStarted.Eagerly,
         initialValue = DevicesUIState(
             profilePublicKey = profilePublicKey,
-            dogfoodUiAvailable = gateway.isDogfoodUiAvailable(),
         ),
     )
 
@@ -140,7 +139,7 @@ class DevicesViewModel(
 
     fun setOptIn(enabled: Boolean): Boolean {
         val identity = gateway.activeIdentity.value
-        if (!gateway.isDogfoodUiAvailable() || !matchesProfile(identity) || identity?.supportsDeviceGroups != true) {
+        if (!matchesProfile(identity) || identity?.supportsDeviceGroups != true) {
             return false
         }
         return runCatching {
@@ -273,7 +272,7 @@ class DevicesViewModel(
             feedback.value = DeviceActionFeedback.AUTH_CONTEXT_CHANGED
             return@runSingleFlight false
         }
-        val resolvedLabel = label.trim().ifBlank { defaultDeviceLabel() }
+        val resolvedLabel = label.trim().ifBlank { DEFAULT_NEW_DEVICE_LABEL }
         ops.confirmExistingDevice(sessionId, resolvedLabel)
     }
 
@@ -440,8 +439,7 @@ class DevicesViewModel(
     private fun isOperationalProfileActive(): Boolean {
         val identity = gateway.activeIdentity.value
         val optedIn = gateway.optedInPublicKeys.value.any { it.equals(normalizedProfileKey, ignoreCase = true) }
-        return gateway.isDogfoodUiAvailable() &&
-            matchesProfile(identity) &&
+        return matchesProfile(identity) &&
             identity?.supportsDeviceGroups == true &&
             optedIn
     }

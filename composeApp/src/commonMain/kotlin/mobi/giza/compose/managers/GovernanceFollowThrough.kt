@@ -9,7 +9,6 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
 import mobi.giza.compose.nostr.frost.PromotionEvents
@@ -86,7 +85,6 @@ object GovernanceFollowThrough {
             runCatching { InboxRotation.pass(database, keyPair.pubKey.toHexKey(), secret) }
                 .onFailure { if (it is CancellationException) throw it; logger.w("An inbox rotation pass failed: ${it.message}") }
         }
-        if (!ExperimentalFeatures.shareRefresh) return@withLock
         val me = keyPair.pubKey.toHexKey()
         val privateKey = hostKeySeed ?: return@withLock
 

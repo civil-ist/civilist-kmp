@@ -36,8 +36,8 @@ whose statements, seals and refusals this plan reuses for a new kind of statemen
 [group-nostr-profile-and-posts.md](./group-nostr-profile-and-posts.md) defines what a group's
 profile is and how its form works. This plan reuses that form.
 
-Written against `3b0b3c9a`, on 2026-11-22. **Built, Phases 0 to 8**, on `claude/confederation-profile`,
-behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release.
+Written against `3b0b3c9a`, on 2026-11-22. **Built, Phases 0 to 8**, on `claude/confederation-profile`
+(originally behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both retired in PR #155 so they are now always on).
 The device run (Phase 9) has not been done. Each phase says under it what was built and where it
 differs from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
 
@@ -400,9 +400,9 @@ genesis was built from, and a later attempt over the same roster meets there. Af
 If a ceremony is retried (D10 of the coordinator-free plan), the room opens again, because the
 retry runs there.
 
-### D11. Behind both flags; the kinds are rumors and a voucher, never public
+### D11. Originally behind both flags (retired in PR #155); the kinds are rumors and a voucher, never public
 
-Everything here needs `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`.
+Originally gated by `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox` (retired in PR #155).
 Kinds 9435–9437 are rumor kinds and 9438 is a voucher. **None joins `ConfederationKinds.ALL`**,
 which drives the public subscription and `BROADCASTABLE_KINDS`. They go in a new
 `ConfederationKinds.PROFILE_CHANGE_KINDS`. A FROST batch that tries to sign any of them as a

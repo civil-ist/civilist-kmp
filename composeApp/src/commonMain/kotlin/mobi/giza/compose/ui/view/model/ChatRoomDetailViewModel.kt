@@ -25,9 +25,12 @@ import kotlinx.coroutines.launch
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.types.ShareStanding
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
+import mobi.giza.compose.managers.GovernanceGate
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
+import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.WalletRefusal
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.repository.ChatRepository
@@ -36,6 +39,7 @@ import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
 import mobi.giza.compose.ui.composable.navigation.routes.Route
 import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
 import mobi.giza.compose.ui.view.state.GovernanceStatus
+import mobi.giza.compose.ui.view.state.MultiDeviceRoomStatus
 import mobi.giza.compose.ui.view.state.SharesSummary
 import mobi.giza.compose.ui.view.state.RotationPreview
 
@@ -123,6 +127,33 @@ class ChatRoomDetailViewModel(
                 // docs/robust-group-admins.md, Phase 4.
                 val uninvitedFounders = chatRepository.uninvitedFounders(localChatRoom)
 
+                val multiDeviceStatus = when {
+                    localChatRoom.chatRoom.mlsGroupState == null || !roomIsOpen -> MultiDeviceRoomStatus.NotApplicable
+                    localChatRoom.chatRoom.marmotProfile() == MarmotProfile.LEGACY ->
+                        MultiDeviceRoomStatus.LegacyUnsynchronized
+                    group == null -> MultiDeviceRoomStatus.NotApplicable
+                    else -> when (MarmotGroupFactory.accountDevicesActivationBlocker(group)) {
+                        MarmotGroupFactory.AccountDevicesBlocker.ALREADY_ACTIVE -> MultiDeviceRoomStatus.Active
+                        MarmotGroupFactory.AccountDevicesBlocker.LEGACY_PROFILE -> MultiDeviceRoomStatus.LegacyUnsynchronized
+                        null -> if (canGovern) {
+                            MultiDeviceRoomStatus.EligibleForAdmin(governed = GovernanceGate.isGoverned(group))
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        }
+                        MarmotGroupFactory.AccountDevicesBlocker.MEMBER_NOT_ADVERTISING,
+                        MarmotGroupFactory.AccountDevicesBlocker.LEAF_CARRIES_DATA -> if (!canGovern) {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.MEMBERS_NOT_READY)
+                        }
+                        MarmotGroupFactory.AccountDevicesBlocker.ACCOUNT_DEVICE_LIMIT -> if (!canGovern) {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.DEVICE_LIMIT_EXCEEDED)
+                        }
+                    }
+                }
+
                 ChatRoomDetailUIState.Loaded(
                     localChatRoom = localChatRoom,
                     groupKeyState = groupKeyState,
@@ -134,13 +165,15 @@ class ChatRoomDetailViewModel(
                     groupPosts = chatRepository.groupPosts(chatRoomId),
                     confederationProposalCount = chatRepository.confederationProposalCount(chatRoomId),
                     inbox = chatRepository.inboxSummary(localChatRoom),
-                    memberConfederations = if (ExperimentalFeatures.confederation) chatRepository.memberConfederations(chatRoomId) else emptyList(),
+                    memberConfederations = chatRepository.memberConfederations(chatRoomId),
                     groupDmRow = runCatching { chatRepository.groupDmRow(chatRoomId, localChatRoom.chatRoom.userPublicKey) }
                         .onFailure { if (it is CancellationException) throw it else logger.w(throwable = it) { "Couldn't read $chatRoomId's messages row" } }
                         .getOrNull(),
                     canProposeAsGroup = canSign && roomIsOpen,
                     subgroupsNeedAWallet = canSign && subgroupsNeedAWallet,
                     canGovern = canGovern,
+                    peerToPeerFiles = group?.let { GroupMediaPolicy.allowsPeerToPeerFiles(it.currentGroupState().encryptedMedia) },
+                    settingsNeedGroupSignature = group != null && GovernanceGate.isGoverned(group),
                     // The same rule `AddMemberToChatRoomConfirmationViewModel` enforces;
                     // this only keeps the button from offering what it would refuse.
                     canInvite = groupKeyState != null &&
@@ -150,11 +183,7 @@ class ChatRoomDetailViewModel(
                     isDisbanded = isDisbanded,
                     shares = shares,
                     adminPublicKeys = group?.currentAdminIdentities().orEmpty(),
-                    shareHolders = if (ExperimentalFeatures.shareRefresh) {
-                        shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet()
-                    } else {
-                        emptySet()
-                    },
+                    shareHolders = shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet(),
                     // For every viewer, not only an admin: what cannot be done says why.
                     // docs/member-row-actions.md, Phase 2.
                     memberActions = runCatching { chatRepository.memberActionOptions(localChatRoom) }
@@ -178,6 +207,7 @@ class ChatRoomDetailViewModel(
                         nostrRepository.getProfileWithPublicKey(publicKey)?.humanReadableNameOrPubkey()
                             ?: publicKey.take(SHORTENED_PUBLIC_KEY_LENGTH)
                     },
+                    multiDeviceStatus = multiDeviceStatus,
                 )
             }
             localChatRoom?.let { observeShares(it.chatRoom.id) }
@@ -409,6 +439,48 @@ class ChatRoomDetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val failure = chatRepository.rotateSharesWithout(offer.localChatRoom, offer.memberPublicKey)
             viewModelScope.launch(Dispatchers.Main) { onDone(failure) }
+        }
+    }
+
+    /**
+     * Turns "Allow peer-to-peer files" on or off, as an admin. [onDone] gets null once the
+     * change is committed, or proposed for the group's signature in a governed room, or why
+     * it could not be; the screen reads the group again either way.
+     */
+    fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean, onDone: (String?) -> Unit) {
+        // A tap while the last one is still on its way would propose the same change twice.
+        if (isActionPending.value) return
+        isActionPending.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val failure = try {
+                runCatching { chatRepository.setPeerToPeerFiles(localChatRoom, allowed) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .exceptionOrNull()
+            } finally {
+                isActionPending.value = false
+            }
+            viewModelScope.launch(Dispatchers.Main) { onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" }) }
+            initiateChatRoomDetail()
+        }
+    }
+
+    /** Enables `0x800d` account-devices requirement for [localChatRoom], or proposes it to the group quorum. */
+    fun activateAccountDevices(
+        localChatRoom: LocalChatRoom,
+        onDone: (AccountDevicesActivationResult) -> Unit,
+        onFailed: (String?) -> Unit = {},
+    ) {
+        if (isActionPending.value) return
+        isActionPending.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = runCatching { chatRepository.activateAccountDevices(localChatRoom) }
+            val failure = outcome.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            initiateChatRoomDetail()
+            viewModelScope.launch(Dispatchers.Main) {
+                isActionPending.value = false
+                outcome.onSuccess(onDone).onFailure { onFailed(it.message) }
+            }
         }
     }
 

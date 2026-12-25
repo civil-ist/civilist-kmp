@@ -12,6 +12,9 @@ import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import mobi.giza.compose.ui.composable.DeliveryReceiptsScreen
 import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
+import mobi.giza.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
+import mobi.giza.compose.ui.composable.LinkPreviewSettingsScreen
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.HermesProfilesScreen
 import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
@@ -119,6 +122,7 @@ import mobi.giza.compose.ui.composable.ShareProfileScreen
 import mobi.giza.compose.ui.composable.SignInToProfileScreen
 import mobi.giza.compose.ui.composable.SocialPreconditionScreen
 import mobi.giza.compose.ui.composable.SovereignWalletStartupScreen
+import mobi.giza.compose.ui.composable.StorageIntegrityErrorScreen
 import mobi.giza.compose.ui.composable.UnannouncedProfileScreen
 import mobi.giza.compose.ui.composable.UnindexedProfileScreen
 import mobi.giza.compose.ui.composable.UnqueuedProfileScreen
@@ -176,6 +180,7 @@ import mobi.giza.compose.ui.composable.navigation.routes.ShareProfileRoute
 import mobi.giza.compose.ui.composable.navigation.routes.SignInRoute
 import mobi.giza.compose.ui.composable.navigation.routes.SocialPreconditionRoute
 import mobi.giza.compose.ui.composable.navigation.routes.SovereignWalletStartupRoute
+import mobi.giza.compose.ui.composable.navigation.routes.StorageIntegrityErrorRoute
 import mobi.giza.compose.ui.composable.navigation.routes.UnannouncedProfileRoute
 import mobi.giza.compose.ui.composable.navigation.routes.UnindexedProfileRoute
 import mobi.giza.compose.ui.composable.navigation.routes.UnqueuedProfileRoute
@@ -190,6 +195,8 @@ import mobi.giza.compose.ui.view.model.SynchronizationViewModel
 import mobi.giza.compose.ui.view.state.NavigationUIState
 import mobi.giza.compose.ui.view.state.NostrEventDetailUIState
 import mobi.giza.compose.ui.view.state.SearchUIState
+import mobi.giza.compose.ui.view.state.StorageIntegrityFailure
+import mobi.giza.compose.ui.view.state.classifyStorageIntegrityFailure
 import mobi.giza.compose.ui.theme.NavigationMotion
 import mobi.giza.compose.ui.composable.SignOutDependencies
 import mobi.giza.compose.ui.composable.widgets.ProvideSigningCapability
@@ -216,6 +223,16 @@ fun GizaNavHost(
     navController: NavHostController
 ) {
     val logger = Logger.withTag("GizaNavHost")
+
+    val initStorageError = remember(runtime) {
+        runCatching { runtime.auxDatabaseManager.auxDatabase }.exceptionOrNull()?.let { err ->
+            classifyStorageIntegrityFailure(err) ?: throw err
+        }
+    }
+    if (initStorageError != null) {
+        StorageIntegrityErrorScreen(failure = initStorageError)
+        return
+    }
 
     val phoenixGlobal = runtime.phoenixGlobal
 
@@ -261,6 +278,7 @@ fun GizaNavHost(
     val synchronizationViewModel: SynchronizationViewModel = runtime.synchronization
     remember(runtime) { runtime.notifications }
     remember(runtime) { runtime.disappearing }
+    remember(runtime) { runtime.files }
 
     // TODO: Produce a synchronization UI element...
 
@@ -287,6 +305,16 @@ fun GizaNavHost(
                     navController.navigate(
                         route = ImplementationPendingRoute(
                             "Error screen"
+                        )
+                    ) {
+                        popUpTo(0)
+                    }
+                }
+                is NavigationUIState.StorageIntegrityError -> {
+                    navController.navigate(
+                        route = StorageIntegrityErrorRoute(
+                            kind = state.failure.kind,
+                            detail = state.failure.detail,
                         )
                     ) {
                         popUpTo(0)
@@ -584,6 +612,16 @@ fun GizaNavHost(
                         navController.navigate(route = CreateProfileRoute(withBackup = false))
                     },
                     forceWalletId = null,
+                    onStorageIntegrityError = navigationViewModel::reportStorageIntegrityError,
+                )
+            }
+            composable<StorageIntegrityErrorRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<StorageIntegrityErrorRoute>()
+                StorageIntegrityErrorScreen(
+                    failure = StorageIntegrityFailure(
+                        kind = route.failureKind,
+                        detail = route.detail,
+                    ),
                 )
             }
             composable<LoadingRoute> { backStackEntry ->
@@ -1064,6 +1102,15 @@ fun GizaNavHost(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkPreviewSettingsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkPreviewSettingsRoute>()
+                LinkPreviewSettingsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                    persistenceScope = runtime.ioScope,
                 )
             }
             composable<DisappearingMessagesRoute> { backStackEntry ->

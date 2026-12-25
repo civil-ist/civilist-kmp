@@ -25,6 +25,8 @@ import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.media.AttachmentRecords
+import mobi.giza.compose.security.DatabaseStateRollbackException
 
 /**
  * Thrown from `beforeHistoryImport` when a room cannot safely accept history yet,
@@ -496,6 +498,21 @@ object MarmotHistoryImporter {
                                         viewedAt = importedAt,
                                     ),
                                 )
+                                runCatching {
+                                    AttachmentRecords.fromGroupMessage(
+                                        messageEventId = validated.eventId,
+                                        chatRoomId = chatRoomId,
+                                        tags = event.tags,
+                                        epoch = null,
+                                        sentAt = createdAt,
+                                        messageExpiresAt = effectiveExpiresAt,
+                                    )
+                                }.onSuccess { attachments ->
+                                    attachments.forEach { database.chatAttachmentDao().insertIfAbsent(it) }
+                                }.onFailure { err ->
+                                    if (err is CancellationException || err is DatabaseStateRollbackException) throw err
+                                    logger.w("Skipping invalid historical attachment on ${validated.eventId.take(8)}…: ${err.message}", err)
+                                }
                                 importedMessages++
                             }
                             editTargetsToReconcile += validated.eventId

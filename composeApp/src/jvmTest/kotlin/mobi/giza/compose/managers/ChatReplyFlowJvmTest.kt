@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.lifecycle.ViewModelStore
 import androidx.room3.Room
 import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
@@ -21,6 +22,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,13 +51,19 @@ import mobi.giza.compose.ui.view.state.ChatMessageListUIState
 class ChatReplyFlowJvmTest {
 
     private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val repoScope = CoroutineScope(Dispatchers.Unconfined)
+    private val viewModelStore = ViewModelStore()
 
     @AfterTest
-    fun closeDb() = db.close()
+    fun closeDb() {
+        viewModelStore.clear()
+        repoScope.cancel()
+        db.close()
+    }
 
     private val user = KeyPair().pubKey.toHexKey()
     private val bob = KeyPair().pubKey.toHexKey()
-    private val chats = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
+    private val chats = DatabaseChatRepository(database = db, scope = repoScope)
 
     private suspend fun seedProfile(publicKey: String, name: String) {
         val nostrEventId = publicKey.take(63) + "f"
@@ -250,7 +258,7 @@ class ChatReplyFlowJvmTest {
             chatRepository = chats,
             frostSigningRepository = FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY,
             dkgRepository = DkgRepository.NO_OP_DKG_REPOSITORY,
-        )
+        ).also { viewModelStore.put("vm", it) }
 
         vm.startReply(original)
         assertEquals(10L, vm.replyingToMessage?.chatMessage?.id)

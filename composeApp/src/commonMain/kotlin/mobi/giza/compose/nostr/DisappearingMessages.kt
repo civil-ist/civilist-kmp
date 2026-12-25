@@ -21,6 +21,7 @@ import mobi.giza.compose.nostr.frost.ShareRepairEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import mobi.giza.compose.nostr.media.PeerSignals
 
 /**
  * When a NIP-17 rumor expires, worked out once, when it is queued. See
@@ -95,6 +96,13 @@ object DisappearingMessages {
     /** Confederation statements carry their own expiry, the proposal's; this is only its ceiling. */
     private val STATEMENT_KINDS: Set<Kind> = ConfederationKinds.ALL
 
+    /**
+     * A WebRTC offer or answer for a file's torrent carries its own expiry, minutes after it was
+     * made, which [stamp] keeps; this floor only covers one that somehow lacks it. An offer is
+     * useless once the connection is made or abandoned (docs/p2p-media-webtorrent.md, D4).
+     */
+    private val PEER_SIGNAL_KINDS: Set<Kind> = setOf(PeerSignals.KIND)
+
     /** Hidden pairing and coordination expires on relays; confirmed-link trust stays in encrypted local storage. */
     private val DEVICE_PROTOCOL_KINDS: Set<Kind> =
         (MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL + GroupEvent.KIND + DeliveryReceipt.KIND).toSet()
@@ -118,14 +126,21 @@ object DisappearingMessages {
         in DEVICE_PROTOCOL_KINDS -> ExpiryClass.Protocol(DAY)
         in STATEMENT_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_EXPIRY_SECONDS)
         in ConfederationKinds.CHANGE_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS)
+        in PEER_SIGNAL_KINDS -> ExpiryClass.Protocol(PeerSignals.LIFETIME_SECONDS)
         else -> ExpiryClass.Protocol(UNCLASSIFIED_FLOOR, classified = false)
     }
 
     /** Whether [seconds] is a policy a person may choose: Off, or within the bounds. */
     fun isValidPolicy(seconds: Long): Boolean = seconds == OFF || seconds in MIN_SECONDS..MAX_SECONDS
 
-    /** The policy in force: the conversation's override when it has one, else the identity's default (D4). */
-    fun policyFor(roomOverride: Long?, identityDefault: Long): Long = roomOverride ?: identityDefault
+    /**
+     * The policy in force: the conversation's override when it has one, else the identity's default
+     * (D4) -- except in a note to self, whose default is Off (docs/notes-to-self.md, D4). That
+     * default is worked out rather than stored, because an override is a column on this device's
+     * row and a second device standing the room up from a wrap would not have it.
+     */
+    fun policyFor(roomOverride: Long?, identityDefault: Long, isNotesToSelf: Boolean = false): Long =
+        roomOverride ?: if (isNotesToSelf) OFF else identityDefault
 
     /**
      * The rumor's expiry, or null when it has none: a written kind under the policy Off, and

@@ -170,6 +170,14 @@ data class ChatRoom(
     /** When the one-time "messages now disappear" notice was shown here, or null for not yet (D9). */
     val disappearingNoticeShownAt: Instant? = null,
 
+    /**
+     * The Blossom server this person also uploads their files to in this room, or null for peer to
+     * peer only, which is where every room starts. Their own choice, for what they send: each
+     * message's `imeta` says where its file is, so nobody else needs this. Read when a file is sent;
+     * changing it never touches a file already sent. docs/p2p-media-webtorrent.md, D8.
+     */
+    val blossomServerUrl: String? = null,
+
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,
     override val savedAt: Instant = createdAt,

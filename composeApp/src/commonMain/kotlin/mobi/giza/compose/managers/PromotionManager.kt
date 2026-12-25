@@ -27,7 +27,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.DkgSession
@@ -358,7 +357,6 @@ object PromotionManager {
      * this device will be sealed to: derived from the account key, as a ceremony's is.
      */
     suspend fun accept(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, offerId: HexKey) {
-        check(ExperimentalFeatures.shareRefresh) { "This build does not take part in enrollment" }
         val room = database.chatRoomDao().findChatRoomById(localChatRoom.chatRoom.id) ?: localChatRoom
         val group = (if (room.routings.isNotEmpty()) database.marmotEngine.groupFor(room.routingId) else null)
             ?: room.chatRoom.toMlsGroup()

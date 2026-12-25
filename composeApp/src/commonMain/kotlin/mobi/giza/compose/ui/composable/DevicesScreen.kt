@@ -99,7 +99,6 @@ import mobi.giza.compose.resources.device_group_time_hours_ago
 import mobi.giza.compose.resources.loading
 import mobi.giza.compose.resources.device_group_time_just_now
 import mobi.giza.compose.resources.device_group_time_minutes_ago
-import mobi.giza.compose.resources.device_groups_dogfood_unavailable
 import mobi.giza.compose.resources.device_groups_ineligible_body
 import mobi.giza.compose.resources.device_groups_opt_in_disabled_body
 import mobi.giza.compose.resources.device_groups_opt_in_title
@@ -211,16 +210,6 @@ fun DevicesScreenContent(
                             onDismiss = onClearFeedback,
                         )
                     }
-                }
-
-                if (!uiState.dogfoodUiAvailable) {
-                    item(key = "dogfood-unavailable") {
-                        InfoNoticeCard(
-                            title = stringResource(Res.string.linked_devices),
-                            body = stringResource(Res.string.device_groups_dogfood_unavailable),
-                        )
-                    }
-                    return@LazyColumn
                 }
 
                 if (!uiState.isEligibleForDeviceGroups) {

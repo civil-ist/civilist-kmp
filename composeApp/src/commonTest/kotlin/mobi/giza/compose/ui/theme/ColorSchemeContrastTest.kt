@@ -70,6 +70,8 @@ class ColorSchemeContrastTest {
             Triple("onBackground on background", { s: ColorScheme -> s.background }, { s: ColorScheme -> s.onBackground }),
             Triple("onSurface on surface", { s: ColorScheme -> s.surface }, { s: ColorScheme -> s.onSurface }),
             Triple("onSurfaceVariant on surfaceVariant", { s: ColorScheme -> s.surfaceVariant }, { s: ColorScheme -> s.onSurfaceVariant }),
+            // LinkPreviewCard: the description and the domain, on the card's own surface.
+            Triple("onSurfaceVariant on surface", { s: ColorScheme -> s.surface }, { s: ColorScheme -> s.onSurfaceVariant }),
             Triple("inverseOnSurface on inverseSurface", { s: ColorScheme -> s.inverseSurface }, { s: ColorScheme -> s.inverseOnSurface }),
         )
 

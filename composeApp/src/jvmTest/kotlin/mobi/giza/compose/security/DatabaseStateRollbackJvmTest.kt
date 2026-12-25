@@ -3,6 +3,7 @@ package mobi.giza.compose.security
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
 import androidx.room3.immediateTransaction
+import androidx.room3.useReaderConnection
 import androidx.room3.useWriterConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -40,11 +41,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -1782,6 +1785,262 @@ class DatabaseStateRollbackJvmTest {
                 )
             } finally {
                 db.secretCipherHolder.beforePlatformEpochCommitForTest = null
+                db.close()
+            }
+        }
+    }
+
+    @Test
+    fun externalCancellationDuringMonotonicStateAdvanceDoesNotLeaveAmbiguousPendingEpoch() = runBlocking {
+        val appDir = newDir("giza-cancel-monotonic-advance")
+        JvmKeyStore.unlock("cancel-monotonic-passphrase".toCharArray(), appDir)
+        val owner = "b1".repeat(32)
+        val blobName = "cancel_regression_blob"
+        val blobBytes = byteArrayOf(1, 2, 3, 4)
+
+        val db = openPersistent(appDir)
+        try {
+            // Ensure schema and epoch anchor are initialized before racing cancellation.
+            db.marmotDeviceGroupBlobDao().get(owner, blobName)
+
+            val enteredBlock = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            val job = launch(Dispatchers.IO) {
+                db.withMonotonicStateAdvance {
+                    enteredBlock.complete(Unit)
+                    proceed.await()
+                    db.marmotDeviceGroupBlobDao().upsert(
+                        mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                            ownerPublicKey = owner,
+                            name = blobName,
+                            bytes = blobBytes,
+                        ),
+                    )
+                }
+            }
+
+            enteredBlock.await()
+            job.cancel()
+            proceed.complete(Unit)
+            job.join()
+            assertTrue(job.isCancelled, "Cancelled caller must still observe cancellation after atomic finalization")
+            val anchorId = assertNotNull(db.secretCipherHolder.currentAnchorIdForTest())
+            assertNull(
+                loadPlatformStateEpoch(anchorId, appDir.absolutePath.toPath(), KeyStoreNames.KEY_NO_AUTH)?.pendingEpoch,
+                "pendingEpoch must be cleared before reopen after cancelled monotonic advance",
+            )
+        } finally {
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            val saved = assertNotNull(
+                reopened.marmotDeviceGroupBlobDao().get(owner, blobName),
+                "Committed write completed under NonCancellable must survive reopen",
+            )
+            assertTrue(saved.bytes.contentEquals(blobBytes))
+            assertNull(
+                reopened.lastAmbiguousRecoveryReport(),
+                "External cancellation during withMonotonicStateAdvance must not leave an ambiguous pending state epoch",
+            )
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun nestedOuterTransactionCancellationFlushesPendingEpochOnBothCommitAndRollback() = runBlocking<Unit> {
+        val appDir = newDir("giza-nested-cancel-flush")
+        val dirPath = appDir.absolutePath.toPath()
+        JvmKeyStore.unlock("nested-cancel-flush-passphrase".toCharArray(), appDir)
+        val owner = "c2".repeat(32)
+        val committedBlob = "nested_committed_blob"
+        val rolledBackBlob = "nested_rolled_back_blob"
+
+        val db = openPersistent(appDir)
+        try {
+            db.marmotDeviceGroupBlobDao().get(owner, committedBlob)
+            val anchorId = assertNotNull(db.secretCipherHolder.currentAnchorIdForTest())
+            val startEpoch = db.secretCipherHolder.currentCommittedStateEpoch()
+
+            // (a) Committed outer transaction with cancellation right as the transaction completes.
+            val enteredCommit = CompletableDeferred<Unit>()
+            val proceedCommit = CompletableDeferred<Unit>()
+            val commitJob = launch(Dispatchers.IO) {
+                try {
+                    db.useWriterConnection { tx ->
+                        tx.immediateTransaction {
+                            db.withMonotonicStateAdvance {
+                                db.marmotDeviceGroupBlobDao().upsert(
+                                    mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                                        ownerPublicKey = owner,
+                                        name = committedBlob,
+                                        bytes = byteArrayOf(10, 20),
+                                    ),
+                                )
+                            }
+                            enteredCommit.complete(Unit)
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                proceedCommit.await()
+                            }
+                        }
+                    }
+                } finally {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        db.flushPendingStateEpochCommit()
+                        db.flushPendingWalScrubIfNeeded()
+                    }
+                }
+            }
+            enteredCommit.await()
+            commitJob.cancel()
+            proceedCommit.complete(Unit)
+            commitJob.join()
+            assertTrue(commitJob.isCancelled)
+            assertNotNull(db.marmotDeviceGroupBlobDao().get(owner, committedBlob))
+            val afterCommitEpoch = db.secretCipherHolder.currentCommittedStateEpoch()
+            assertEquals(startEpoch + 1L, afterCommitEpoch)
+            assertNull(
+                loadPlatformStateEpoch(anchorId, dirPath, KeyStoreNames.KEY_NO_AUTH)?.pendingEpoch,
+                "pendingEpoch must be cleared before reopen after cancelled committed nested tx",
+            )
+
+            // Subsequent outer tx advances cleanly to a distinct epoch (cannot reuse afterCommitEpoch).
+            db.useWriterConnection { tx ->
+                tx.immediateTransaction {
+                    db.withMonotonicStateAdvance {
+                        db.marmotDeviceGroupBlobDao().upsert(
+                            mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                                ownerPublicKey = owner,
+                                name = "after_commit_blob",
+                                bytes = byteArrayOf(30),
+                            ),
+                        )
+                    }
+                }
+            }
+            assertTrue(db.flushPendingStateEpochCommit())
+            val beforeRollbackEpoch = db.secretCipherHolder.currentCommittedStateEpoch()
+            assertEquals(afterCommitEpoch + 1L, beforeRollbackEpoch)
+
+            // (b) Rolled-back outer transaction with cancellation after nested withMonotonicStateAdvance staged [C, C+1].
+            val enteredRollback = CompletableDeferred<Unit>()
+            val proceedRollback = CompletableDeferred<Unit>()
+            val rollbackJob = launch(Dispatchers.IO) {
+                try {
+                    db.useWriterConnection { tx ->
+                        tx.immediateTransaction {
+                            db.withMonotonicStateAdvance {
+                                db.marmotDeviceGroupBlobDao().upsert(
+                                    mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                                        ownerPublicKey = owner,
+                                        name = rolledBackBlob,
+                                        bytes = byteArrayOf(40, 50),
+                                    ),
+                                )
+                            }
+                            enteredRollback.complete(Unit)
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                proceedRollback.await()
+                            }
+                            throw IllegalStateException("simulated-outer-tx-rollback")
+                        }
+                    }
+                } catch (_: IllegalStateException) {
+                    // Expected rollback.
+                } finally {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        db.flushPendingStateEpochCommit()
+                        db.flushPendingWalScrubIfNeeded()
+                    }
+                }
+            }
+            enteredRollback.await()
+            rollbackJob.cancel()
+            proceedRollback.complete(Unit)
+            rollbackJob.join()
+            assertTrue(rollbackJob.isCancelled)
+            val afterRollbackEpoch = db.secretCipherHolder.currentCommittedStateEpoch()
+            assertEquals(beforeRollbackEpoch + 1L, afterRollbackEpoch)
+            assertNull(
+                loadPlatformStateEpoch(anchorId, dirPath, KeyStoreNames.KEY_NO_AUTH)?.pendingEpoch,
+                "pendingEpoch must be cleared before reopen after cancelled rolled-back nested tx",
+            )
+            assertNull(db.marmotDeviceGroupBlobDao().get(owner, rolledBackBlob))
+
+            // Next outer tx moves strictly forward beyond the retired rolled-back epoch.
+            db.useWriterConnection { tx ->
+                tx.immediateTransaction {
+                    db.withMonotonicStateAdvance {
+                        db.marmotDeviceGroupBlobDao().upsert(
+                            mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                                ownerPublicKey = owner,
+                                name = "after_rollback_blob",
+                                bytes = byteArrayOf(60),
+                            ),
+                        )
+                    }
+                }
+            }
+            assertTrue(db.flushPendingStateEpochCommit())
+            assertEquals(afterRollbackEpoch + 1L, db.secretCipherHolder.currentCommittedStateEpoch())
+            assertNull(loadPlatformStateEpoch(anchorId, dirPath, KeyStoreNames.KEY_NO_AUTH)?.pendingEpoch)
+        } finally {
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertNull(reopened.lastAmbiguousRecoveryReport())
+            assertNotNull(reopened.marmotDeviceGroupBlobDao().get(owner, committedBlob))
+            assertNull(reopened.marmotDeviceGroupBlobDao().get(owner, rolledBackBlob))
+            assertNotNull(reopened.marmotDeviceGroupBlobDao().get(owner, "after_rollback_blob"))
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `H3 - persistent PlatformKeyStore database keeps PRAGMA synchronous FULL before and after monotonic epoch advance`() = runBlocking<Unit> {
+        val appDir = newDir("giza-h3-sync-full")
+        JvmKeyStore.unlock("h3-sync-full-passphrase".toCharArray(), appDir)
+        val owner = "d3".repeat(32)
+
+        openPersistent(appDir).let { db ->
+            try {
+                suspend fun assertWriterAndReaderSynchronousFull(phase: String) {
+                    val writerSync = db.useWriterConnection { tx ->
+                        tx.usePrepared("PRAGMA synchronous") { stmt ->
+                            assertTrue(stmt.step())
+                            stmt.getLong(0)
+                        }
+                    }
+                    val readerSync = db.useReaderConnection { tx ->
+                        tx.usePrepared("PRAGMA synchronous") { stmt ->
+                            assertTrue(stmt.step())
+                            stmt.getLong(0)
+                        }
+                    }
+                    assertEquals(2L, writerSync, "Writer connection must stay at synchronous = FULL (2) $phase")
+                    assertEquals(2L, readerSync, "Reader connection must stay at synchronous = FULL (2) $phase")
+                }
+
+                db.marmotDeviceGroupBlobDao().get(owner, "init")
+                assertWriterAndReaderSynchronousFull("after open")
+
+                db.withMonotonicStateAdvance {
+                    db.marmotDeviceGroupBlobDao().upsert(
+                        mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                            ownerPublicKey = owner,
+                            name = "sync_full_probe",
+                            bytes = byteArrayOf(7, 8, 9),
+                        ),
+                    )
+                }
+                assertEquals(2L, db.secretCipherHolder.currentCommittedStateEpoch())
+                assertWriterAndReaderSynchronousFull("after withMonotonicStateAdvance")
+            } finally {
                 db.close()
             }
         }

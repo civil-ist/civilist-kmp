@@ -90,8 +90,7 @@ import mobi.giza.compose.nostr.confederation.ConfederationStatus
  * at a time in order, to every member group's inbox ([ConfederationBridge]). Every person in a
  * ceremony is an admin of their groups and reads their inbox, so nothing has to be carried back in.
  *
- * WARNING: upstream's confederation module is experimental and unaudited. This runs behind
- * `ExperimentalFeatures.confederation`, off in release.
+ * WARNING: upstream's confederation module is experimental and unaudited.
  */
 object ConfederationRitualManager {
     private val logger = Logger.withTag("ConfederationRitualManager")

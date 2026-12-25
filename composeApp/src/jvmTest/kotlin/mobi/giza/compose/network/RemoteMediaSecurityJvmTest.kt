@@ -8,6 +8,9 @@ import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.Headers
@@ -1004,6 +1007,51 @@ class RemoteMediaSecurityJvmTest {
             assertTrue(RemoteMediaPolicy.isDisallowedOrUnverifiedRemoteMediaHost("2001:db8:1::127.0.0.1"))
         } finally {
             RemoteMediaPolicy.clearNat64Prefixes()
+        }
+    }
+
+    /** Found in review of the files branch: a Blossom upload is an authorized PUT with a body. */
+    @Test
+    fun `a redirect to another origin carries no credentials - and no upload`(): Unit = runBlocking {
+        val seen = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+        val engine = ScriptedHttpEngine { req ->
+            seen += (req.url.host + req.url.encodedPath) to req.headers[HttpHeaders.Authorization]
+            when (req.url.encodedPath) {
+                "/upload", "/elsewhere" -> Triple(
+                    HttpStatusCode.TemporaryRedirect,
+                    headersOf(HttpHeaders.Location, "https://other.example.net/took-it"),
+                    ByteReadChannel.Empty,
+                )
+                "/same" -> Triple(
+                    HttpStatusCode.TemporaryRedirect,
+                    headersOf(HttpHeaders.Location, "https://blossom.example.com/landed"),
+                    ByteReadChannel.Empty,
+                )
+                else -> Triple(HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"), ByteReadChannel(ByteArray(4)))
+            }
+        }
+        val client = SafeRemoteMediaHttpClient.createWithEngine(engine = engine, resolvePublicIps = { listOf("93.184.216.34") })
+        try {
+            assertFailsWith<IllegalArgumentException> {
+                client.put("https://blossom.example.com/upload") {
+                    header(HttpHeaders.Authorization, "Nostr secret")
+                    setBody(ByteArray(8))
+                }
+            }
+            assertTrue(seen.none { it.first.startsWith("other.example.net") }, "the upload followed a redirect to another origin")
+
+            seen.clear()
+            client.get("https://blossom.example.com/elsewhere") { header(HttpHeaders.Authorization, "Nostr secret") }
+            assertEquals(listOf("blossom.example.com/elsewhere" to "Nostr secret", "other.example.net/took-it" to null), seen.toList())
+
+            seen.clear()
+            client.put("https://blossom.example.com/same") {
+                header(HttpHeaders.Authorization, "Nostr secret")
+                setBody(ByteArray(8))
+            }
+            assertEquals("Nostr secret", seen.last().second, "a redirect within one origin keeps the authorization")
+        } finally {
+            client.close()
         }
     }
 }

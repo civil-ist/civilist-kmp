@@ -5,6 +5,7 @@ import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.ConfederationFormation
 import androidx.room3.Dao
 import androidx.room3.Transaction
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -49,12 +50,14 @@ import com.vitorpamplona.quartz.nip40Expiration.expiration
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Connection
@@ -112,13 +115,14 @@ import mobi.giza.compose.managers.ConfederationSigningManager
 import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.frost.ShareRefreshEvents
 import mobi.giza.compose.nostr.frost.ShareRepairEvents
 import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.managers.GroupEcdhManager
 import mobi.giza.compose.managers.GroupDmReceiver
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.managers.NotesToSelfDeletion
 
 data class StoreNostrEventOutcome(
     val pendingDirectMessage: PendingMarmotDirectMessage? = null,
@@ -313,9 +317,22 @@ abstract class NostrDao(
         return opened
     }
 
+    private suspend inline fun <T> runWithMarmotStateTransition(
+        eventKind: Int,
+        crossinline block: suspend () -> T,
+    ): T {
+        val engine = database.marmotEngine
+        if (!engine.isActive) return block()
+        val touchesMarmot = eventKind == GroupEvent.KIND ||
+            eventKind == GiftWrapEvent.KIND ||
+            eventKind == WelcomeEvent.KIND
+        if (!touchesMarmot) return block()
+        engine.ensureRestored()
+        return engine.withStateTransition { block() }
+    }
+
     /** One wrap, indexed again, in a transaction of its own; see [reopenInbox]. */
-    @Transaction
-    open suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
+    suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
         reopenGiftWrap(
             nostrEvent = nostrEvent,
             relayURL = relayURL,
@@ -327,8 +344,26 @@ abstract class NostrDao(
     }
 
     /** Remote-signer-safe overload of [reopenGiftWrap] accepting a wrap decrypted outside the transaction. */
+    suspend fun reopenGiftWrap(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) = runWithMarmotStateTransition(GiftWrapEvent.KIND) {
+        reopenGiftWrapTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun reopenGiftWrap(
+    open suspend fun reopenGiftWrapTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         activeKeyPair: KeyPair,
@@ -348,8 +383,7 @@ abstract class NostrDao(
         )
     }
 
-    @Transaction
-    open suspend fun storeNostrEvent(
+    suspend fun storeNostrEvent(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -373,8 +407,30 @@ abstract class NostrDao(
      * gift wrap was already unsealed outside the SQLite transaction via NIP-46, so no network
      * or user-approval wait happens while holding the DB write lock.
      */
+    suspend fun storeNostrEvent(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): PendingMarmotDirectMessage? = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEvent(
+    open suspend fun storeNostrEventTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -398,8 +454,30 @@ abstract class NostrDao(
      * Same transactional store as [storeNostrEvent], also returning any deferred remote
      * direct messages unlocked by auto-replaying out-of-order events after an epoch advance.
      */
+    suspend fun storeNostrEventWithOutcome(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): StoreNostrEventOutcome = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventWithOutcomeTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEventWithOutcome(
+    open suspend fun storeNostrEventWithOutcomeTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -432,7 +510,7 @@ abstract class NostrDao(
         // A wrap to a group whose mail this device reads goes to the group's own pipeline,
         // and leaves no NostrEvent or GiftWrapMessage row: the personal inbox is built around
         // one identity (docs/group-threshold-ecdh.md, D9).
-        if (nostrEvent.kind == GiftWrapEvent.KIND && ExperimentalFeatures.groupDirectMessages) {
+        if (nostrEvent.kind == GiftWrapEvent.KIND) {
             val secret = hostKeySeed ?: activeKeyPair.privKey
             if (secret != null && GroupDmReceiver.receive(database, nostrEvent.toEvent(), activeKeyPair.pubKey.toHex(), secret)) {
                 return StoreNostrEventOutcome()
@@ -865,6 +943,39 @@ abstract class NostrDao(
                                 return@let
                             }
 
+                            // A WebRTC offer or answer for a file's torrent, in the stored fallback
+                            // wrap: never filed as a message. The seal check above makes
+                            // `publicKey` its author; the transfer engine answers it outside this
+                            // transaction, and the wrap is dropped as an expired one is, so a
+                            // re-sync does not open it again (docs/p2p-media-webtorrent.md, D4).
+                            if (decryptedGiftWrapPayload.kind == mobi.giza.compose.nostr.media.PeerSignals.KIND) {
+                                mobi.giza.compose.nostr.media.PeerSignals.decode(decryptedGiftWrapPayload.content)?.let { signal ->
+                                    mobi.giza.compose.nostr.media.PeerSignalInbox.offerOpened(
+                                        recipient = activeKeyPair.pubKey.toHexKey(),
+                                        signal = mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(
+                                            decryptedGiftWrapPayload.publicKey.lowercase(), signal, decryptedGiftWrapPayload.createdAt.epochSeconds,
+                                        ),
+                                    )
+                                }
+                                DisappearingMessageSweeper.dropOnArrival(
+                                    database, nostrEvent.id, nostrEvent.tags, nostrEvent.createdAt.epochSeconds,
+                                    rumorExpiry ?: (Clock.System.now() + mobi.giza.compose.nostr.media.PeerSignals.LIFETIME_SECONDS.seconds),
+                                )
+                                return@let
+                            }
+
+                            // A note to self whose deletion reached this device first, as a restore
+                            // or a slow relay can arrange: never filed, and its wrap remembered so
+                            // no later sync opens it either (docs/notes-to-self.md, D8).
+                            if (isDeletedNoteToSelf(decryptedGiftWrapPayload, activeKeyPair)) {
+                                database.disappearingDao().dropOnArrival(
+                                    nostrEvent.id,
+                                    dropAfter = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                    tombstoneUntil = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                )
+                                return@let
+                            }
+
                             database.giftWrapPayloadDao().upsert(
                                 decryptedGiftWrapPayload
                             )
@@ -883,7 +994,9 @@ abstract class NostrDao(
                                 kind = decryptedGiftWrapPayload.kind,
                             )
 
-                            if (decryptedGiftWrapPayload.kind == ChatMessageEvent.KIND) {
+                            // A file message (kind 15) is filed as a written one is, room and all: it
+                            // can be the first thing a conversation carries (docs/p2p-media-webtorrent.md, Phase 8).
+                            if (decryptedGiftWrapPayload.kind == ChatMessageEvent.KIND || decryptedGiftWrapPayload.kind == FILE_MESSAGE_KIND) {
                                 logger.d("chatMessageEvent: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                                 // Handle normal nip-17 messages...
                                 val localChatRoom = database.chatRoomDao().findChatRoomById(
@@ -985,10 +1098,14 @@ abstract class NostrDao(
                                 // message itself. Without this the whole branch only
                                 // ever built rooms: the payload was decrypted, stored
                                 // and dropped, and the feed reads ChatMessage.
-                                persistInboundChatMessage(
-                                    decryptedGiftWrapPayload = decryptedGiftWrapPayload,
-                                    activeKeyPair = activeKeyPair
-                                )
+                                database.withWriteTransaction {
+                                    recordFileMessageAttachment(decryptedGiftWrapPayload)
+                                    persistInboundChatMessage(
+                                        decryptedGiftWrapPayload = decryptedGiftWrapPayload,
+                                        activeKeyPair = activeKeyPair,
+                                        wrapEventId = nostrEvent.id,
+                                    )
+                                }
 
                             } else if (decryptedGiftWrapPayload.kind == WelcomeEvent.KIND) {
 
@@ -1337,6 +1454,18 @@ abstract class NostrDao(
                                     senderPublicKey = decryptedGiftWrapPayload.publicKey,
                                     tags = decryptedGiftWrapPayload.tags,
                                 )
+                                // The user deleting a note to self on another device (D8). Only
+                                // the owner's own kind 5, in their own notes room, deletes a note.
+                                val me = activeKeyPair.pubKey.toHex()
+                                if (decryptedGiftWrapPayload.publicKey.equals(me, ignoreCase = true) &&
+                                    NotesToSelf.isNotesRoomOf(decryptedGiftWrapPayload.chatRoomId, me)
+                                ) {
+                                    NotesToSelfDeletion.forget(
+                                        database = database,
+                                        chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                        rumorIds = NotesToSelf.deletedIds(decryptedGiftWrapPayload.tags),
+                                    )
+                                }
                                 logger.d("Deletion: id=${decryptedGiftWrapPayload.id.take(8)}… applied")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
@@ -1719,14 +1848,32 @@ abstract class NostrDao(
         val priorState = mlsGroup.saveState()
         val priorOuterKeys = listOf(mlsGroup.exporterSecret()) + engine.groupManager.retainedExporterSecrets(routingId)
 
-        val accountInternalDeviceChange = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys) &&
+        val bareCommit = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys)
+        val accountInternalDeviceChange = bareCommit &&
             GovernanceGate.inspect(mlsGroup, groupEvent)?.let(GovernanceGate::isAccountInternalDeviceChange) == true
 
         // Through the engine, not the processor: an application message is the one
         // result that moves state the library writes nothing for, and the engine is
         // where that write is. The processor names the group by its address; every
         // row below is keyed by the room, so the result is re-addressed once.
-        val groupEventResult = engine.processGroupEvent(groupEvent).inRoom(chatRoomId)
+        //
+        // A commit's members are withdrawn from peer signalling before the engine moves the
+        // group, and the room's members read back from the group once it has: no signal goes to,
+        // or comes from, someone in the moment between the engine removing them and this
+        // device's rows saying so (docs/p2p-media-webtorrent.md, D4).
+        val leaving = if (bareCommit) {
+            GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, priorOuterKeys)
+                ?: MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId)
+        } else {
+            emptySet()
+        }
+        val groupEventResult = mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
+            chatRoomId = chatRoomId,
+            leaving = leaving,
+            settled = { engine.groupManager.getGroup(routingId)?.let { MarmotInboundManager.memberKeysOf(it, chatRoomId) } },
+        ) {
+            engine.processGroupEvent(groupEvent)
+        }.inRoom(chatRoomId)
         logger.d("groupEventResult: ${summarizeGroupEventResult(groupEventResult)}")
 
         // A commit that forked or disbanded the group opened a convergence pass, and a quiet
@@ -1809,13 +1956,29 @@ abstract class NostrDao(
                 upsertMarmotGroupEvent(groupEvent, chatRoomId, activeKeyPair)
                 // Before processing moves this very instance.
                 val priorAdmins = mlsGroup.currentAdminIdentities()
-                MarmotInboundManager.processGroupEvent(
-                    database = database,
-                    activeKeyPair = activeKeyPair,
-                    localChatRoom = localChatRoom,
-                    mlsGroup = mlsGroup,
-                    groupEvent = groupEvent
-                )?.let { groupEventResult ->
+                val priorState = mlsGroup.saveState()
+                val priorOuterKeys = listOf(mlsGroup.exporterSecret()) +
+                    MarmotInboundManager.retainedExporterSecrets(mlsGroup.roomId())
+                val bareCommit = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys)
+                val leaving = if (bareCommit) {
+                    GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, priorOuterKeys)
+                        ?: MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId)
+                } else {
+                    emptySet()
+                }
+                mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
+                    chatRoomId = chatRoomId,
+                    leaving = leaving,
+                    settled = { MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId) },
+                ) {
+                    MarmotInboundManager.processGroupEvent(
+                        database = database,
+                        activeKeyPair = activeKeyPair,
+                        localChatRoom = localChatRoom,
+                        mlsGroup = mlsGroup,
+                        groupEvent = groupEvent
+                    )
+                }?.let { groupEventResult ->
                     logger.d("groupEventResult: ${summarizeGroupEventResult(groupEventResult)}")
 
                     pending = fileGroupEventResult(
@@ -1927,19 +2090,36 @@ abstract class NostrDao(
             senderIdentity = senderIdentity,
         )
 
-        val chatMessage = ChatMessage.fromGroupEventResult(
-            database = database,
-            activeKeyPair = activeKeyPair,
-            groupEvent = groupEvent,
-            groupEventResult = groupEventResult,
-            senderIdentity = senderIdentity,
-            signer = signer,
-            deferDirectMessage = pendingDirectMessage != null,
-        )
-        if (chatMessage != null) {
-            logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
-            persistMarmotChatMessage(chatMessage)
-            oweMarmotReceipt(chatMessage, activeKeyPair)
+        val applicationInnerEvent = (groupEventResult as? GroupEventResult.ApplicationMessage)
+            ?.let { mobi.giza.compose.extensions.parseEventQuietlyOrNull(it.innerEventJson) }
+        val applicationEpoch = (groupEventResult as? GroupEventResult.ApplicationMessage)?.epoch
+
+        // Record attachments, MarmotInnerEvent, ChatMessage, and receipt obligation atomically
+        // with attachments written first so neither auto-replay (whose sweep catches per-event
+        // exceptions) nor non-transactional manual reindex can commit a resolved message missing
+        // some or all of its attachment rows.
+        val chatMessage = database.withWriteTransaction {
+            if (applicationInnerEvent != null && applicationEpoch != null) {
+                recordGroupAttachments(
+                    localChatRoom.chatRoom.id,
+                    applicationInnerEvent,
+                    applicationEpoch,
+                    groupEvent.expiration()?.let { kotlin.time.Instant.fromEpochSeconds(it) },
+                )
+            }
+            ChatMessage.fromGroupEventResult(
+                database = database,
+                activeKeyPair = activeKeyPair,
+                groupEvent = groupEvent,
+                groupEventResult = groupEventResult,
+                senderIdentity = senderIdentity,
+                signer = signer,
+                deferDirectMessage = pendingDirectMessage != null,
+            )?.also { msg ->
+                logger.d("chatMessage: id=${msg.id} type=${msg.messageType}")
+                persistMarmotChatMessage(msg)
+                oweMarmotReceipt(msg, activeKeyPair)
+            }
         }
 
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
@@ -2005,7 +2185,7 @@ abstract class NostrDao(
         // every other event the group has signed.
         if (groupEventResult is GroupEventResult.ApplicationMessage) {
             var dispatchFailed = false
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
+            applicationInnerEvent
                 ?.let { innerEvent ->
                     try {
                         beforeProtocolDispatchForTest?.invoke(innerEvent)
@@ -2077,32 +2257,30 @@ abstract class NostrDao(
             // docs/confederation.md, Phase 14.
             ConfederationSigningEvents.isSigningKind(innerEvent.kind) -> {
                 val localSecret = activeKeyPair.privKey
-                if (ExperimentalFeatures.confederation) {
-                    if (localSecret != null && effectiveHostSeed != null) {
-                        // Converted remote→local profiles keep their preserved
-                        // device-local hostKeySeed while signing locally in-process.
-                        val localActor = ConfederationActor(
-                            hostKeySeed = effectiveHostSeed,
-                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                        )
-                        ConfederationSigningManager.process(
-                            database = database,
-                            localChatRoom = localChatRoom,
-                            innerEvent = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                            actor = localActor,
-                        )
-                    } else if (signer != null && effectiveHostSeed != null) {
-                        // Remote signer: record inside the transaction without any
-                        // NIP-46 network calls; DatabaseNostrRepository drains heard
-                        // confederation signing messages after the lock releases.
-                        ConfederationSigningManager.recordFromRoomOnly(
-                            database = database,
-                            localChatRoom = localChatRoom,
-                            innerEvent = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                        )
-                    }
+                if (localSecret != null && effectiveHostSeed != null) {
+                    // Converted remote→local profiles keep their preserved
+                    // device-local hostKeySeed while signing locally in-process.
+                    val localActor = ConfederationActor(
+                        hostKeySeed = effectiveHostSeed,
+                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                    )
+                    ConfederationSigningManager.process(
+                        database = database,
+                        localChatRoom = localChatRoom,
+                        innerEvent = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                        actor = localActor,
+                    )
+                } else if (signer != null && effectiveHostSeed != null) {
+                    // Remote signer: record inside the transaction without any
+                    // NIP-46 network calls; DatabaseNostrRepository drains heard
+                    // confederation signing messages after the lock releases.
+                    ConfederationSigningManager.recordFromRoomOnly(
+                        database = database,
+                        localChatRoom = localChatRoom,
+                        innerEvent = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                    )
                 }
             }
 
@@ -2110,27 +2288,25 @@ abstract class NostrDao(
             // carried in by its admin. docs/confederation-dkg-inboxes.md, Phase 4.
             ConfederationRitualEvents.isRitualKind(innerEvent.kind) -> {
                 val localSecret = activeKeyPair.privKey
-                if (ExperimentalFeatures.confederation) {
-                    if (localSecret != null && effectiveHostSeed != null) {
-                        val localActor = ConfederationActor(
-                            hostKeySeed = effectiveHostSeed,
-                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                        )
-                        ConfederationRitualManager.processFromRoom(
-                            database = database,
-                            groupRoom = localChatRoom,
-                            envelope = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                            actor = localActor,
-                        )
-                    } else if (signer != null && effectiveHostSeed != null) {
-                        ConfederationRitualManager.recordFromRoomOnly(
-                            database = database,
-                            groupRoom = localChatRoom,
-                            envelope = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                        )
-                    }
+                if (localSecret != null && effectiveHostSeed != null) {
+                    val localActor = ConfederationActor(
+                        hostKeySeed = effectiveHostSeed,
+                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                    )
+                    ConfederationRitualManager.processFromRoom(
+                        database = database,
+                        groupRoom = localChatRoom,
+                        envelope = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                        actor = localActor,
+                    )
+                } else if (signer != null && effectiveHostSeed != null) {
+                    ConfederationRitualManager.recordFromRoomOnly(
+                        database = database,
+                        groupRoom = localChatRoom,
+                        envelope = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                    )
                 }
             }
 
@@ -2168,10 +2344,9 @@ abstract class NostrDao(
                 }
 
             // The group's inbox key, made by its admins in the group's own
-            // room (docs/group-inbox.md, D3). Off with the feature: a release
-            // build takes no part in a ceremony for a key it would not use.
+            // room (docs/group-inbox.md, D3).
             InboxKeyRitualEvents.isInboxKeyKind(innerEvent.kind) -> {
-                if (ExperimentalFeatures.groupInbox && effectiveHostSeed != null) {
+                if (effectiveHostSeed != null) {
                     InboxKeyRitualManager.process(
                         database = database,
                         localChatRoom = localChatRoom,
@@ -2210,8 +2385,7 @@ abstract class NostrDao(
 
             // The admins opening the group's direct messages together, in the
             // room the key derives (docs/group-threshold-ecdh.md, Phase 5).
-            // Answered unasked, and only while the feature is on.
-            innerEvent.kind in GroupEcdhEvents.ALL && ExperimentalFeatures.groupDirectMessages ->
+            innerEvent.kind in GroupEcdhEvents.ALL ->
                 effectiveHostSeed?.let { seed ->
                     GroupEcdhManager.process(
                         database = database,
@@ -2472,8 +2646,22 @@ abstract class NostrDao(
      * advance, returning any deferred remote direct messages unlocked by the sweep so callers
      * complete NIP-46 decryption outside SQLite transactions and locks.
      */
+    suspend fun autoReplayUnresolvedMarmotGroupEvents(
+        chatRoomId: String,
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray? = null,
+        signer: NostrSigner? = null,
+    ): List<PendingMarmotDirectMessage> = runWithMarmotStateTransition(GroupEvent.KIND) {
+        autoReplayUnresolvedMarmotGroupEventsTx(
+            chatRoomId = chatRoomId,
+            activeKeyPair = activeKeyPair,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun autoReplayUnresolvedMarmotGroupEvents(
+    open suspend fun autoReplayUnresolvedMarmotGroupEventsTx(
         chatRoomId: String,
         activeKeyPair: KeyPair,
         hostKeySeed: ByteArray? = null,
@@ -2736,8 +2924,7 @@ abstract class NostrDao(
             MarmotProfile.CURRENT -> {
                 val engine = database.marmotEngine
                 routingIds.forEach { routingId ->
-                    engine.groupFor(routingId)
-                    engine.inbound.resolveConvergence(routingId)
+                    engine.resolveConvergenceNow(routingId)
                 }
                 // Replay any already-decrypted governance envelopes stored in
                 // MarmotInnerEvent whose commit was previously blocked (e.g. a bare
@@ -3044,17 +3231,14 @@ abstract class NostrDao(
         signer: NostrSigner?,
     ): Boolean = when {
         ConfederationSigningEvents.isSigningKind(kind) || ConfederationRitualEvents.isRitualKind(kind) ->
-            !ExperimentalFeatures.confederation ||
-                (effectiveHostSeed != null && (activeKeyPair.privKey != null || signer != null))
+            effectiveHostSeed != null && (activeKeyPair.privKey != null || signer != null)
         DkgRitualEvents.isDkgRitualKind(kind) ||
             ShareRefreshEvents.isShareRefreshKind(kind) ||
             ShareRepairEvents.isShareRepairKind(kind) ||
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ->
+            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ||
+            InboxKeyRitualEvents.isInboxKeyKind(kind) ||
+            kind in GroupEcdhEvents.ALL ->
             effectiveHostSeed != null
-        InboxKeyRitualEvents.isInboxKeyKind(kind) ->
-            !ExperimentalFeatures.groupInbox || effectiveHostSeed != null
-        kind in GroupEcdhEvents.ALL ->
-            !ExperimentalFeatures.groupDirectMessages || effectiveHostSeed != null
         else -> true
     }
 
@@ -3134,11 +3318,16 @@ abstract class NostrDao(
      *   already stored on send or via another gift wrap / seal for the same rumor.
      *
      * Own-account arrivals imported from another device of the same identity are filed with
-     * `isUserMessage = true` so sent history reconciles cleanly without unread noise.
+     * `isUserMessage = true` so sent history reconciles cleanly without unread noise. A note to
+     * self -- whose every message is the user's own -- depends on exactly this
+     * (docs/notes-to-self.md, D3). Such a line is linked to [wrapEventId], the wrap it arrived
+     * in, when that is known: it is how the line's tick knows a relay holds it, with no send
+     * attempt on this device (D6).
      */
     internal suspend fun persistInboundChatMessage(
         decryptedGiftWrapPayload: GiftWrapPayload,
-        activeKeyPair: KeyPair
+        activeKeyPair: KeyPair,
+        wrapEventId: HexKey? = null,
     ) {
         if (database.chatMessageDao().getChatMessageByRoomAndGiftWrapPayloadId(
                 decryptedGiftWrapPayload.chatRoomId,
@@ -3180,7 +3369,7 @@ abstract class NostrDao(
             .extractReplyTargetEventId(decryptedGiftWrapPayload.tags, allowUnmarked = true)
             ?.takeUnless { it.equals(canonicalRumorId, ignoreCase = true) }
 
-        database.chatMessageDao().upsert(
+        val chatMessageId = database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = decryptedGiftWrapPayload.publicKey,
                 isUserMessage = isOwnAccount,
@@ -3189,7 +3378,8 @@ abstract class NostrDao(
                 marmotInnerEventId = null,
                 chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                 replyToEventId = replyToEvent,
-                content = decryptedGiftWrapPayload.content,
+                // A file message's content is its URL, which the attachment shows; the line has no words.
+                content = if (decryptedGiftWrapPayload.kind == FILE_MESSAGE_KIND) "" else decryptedGiftWrapPayload.content,
                 // The rumor's own timestamp, not the wrap's -- NIP-17 fuzzes the
                 // wrap and the seal by up to two days to frustrate correlation, and
                 // ordering the feed by that would shuffle the conversation.
@@ -3197,6 +3387,21 @@ abstract class NostrDao(
                 expiresAt = decryptedGiftWrapPayload.expiresAt,
             )
         )
+
+        if (isOwnAccount && wrapEventId != null && database.nostrEventDao().getNostrEventById(wrapEventId) != null) {
+            database.chatMessageNostrEventRelationDao().upsert(
+                ChatMessageNostrEventRelation(chatMessageId = chatMessageId, nostrEventId = wrapEventId)
+            )
+        }
+    }
+
+    /** Whether [payload] is a note to self of the active user's that they have since deleted (D8). */
+    private suspend fun isDeletedNoteToSelf(payload: GiftWrapPayload, activeKeyPair: KeyPair): Boolean {
+        if (payload.kind != ChatMessageEvent.KIND) return false
+        val me = activeKeyPair.pubKey.toHex()
+        if (!payload.publicKey.equals(me, ignoreCase = true)) return false
+        if (!NotesToSelf.isNotesRoomOf(payload.chatRoomId, me)) return false
+        return payload.rumorEventId().lowercase() in NotesToSelfDeletion.deletedRumorIds(database, payload.chatRoomId, me)
     }
 
     /**
@@ -3273,8 +3478,12 @@ abstract class NostrDao(
      */
     @Transaction
     open suspend fun rescheduleBroadcastNostrEventRequests(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>) {
+        val linkPreviewSettingsStore = mobi.giza.compose.database.repository.LinkPreviewSettingsStore(database)
         // Check if any previous chatMessageBroadcastNostrEventRequestRelationDao exists for this nostrEventId...
         broadcastNostrEventRequests.forEach { broadcastNostrEventRequest ->
+            if (linkPreviewSettingsStore.isBroadcastEventRevoked(broadcastNostrEventRequest.nostrEventId)) {
+                return@forEach
+            }
             val broadcastNostrEventRequestId = database.broadcastNostrEventRequestDao().upsert(
                 broadcastNostrEventRequest
             )
@@ -3304,6 +3513,69 @@ abstract class NostrDao(
 
     companion object {
         private const val MAX_AUTO_REPLAY_EVENTS = 100
+
+        /** NIP-17's file message (quartz's `ChatMessageEncryptedFileHeaderEvent`). */
+        private const val FILE_MESSAGE_KIND = com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND
     }
 
+
+    /**
+     * The files a Marmot message carries, recorded to be fetched (docs/p2p-media-webtorrent.md,
+     * Phase 6). Only rows: the fetching is the transfer engine's, outside this transaction. A
+     * message the sender's own device sent keeps the row it wrote. Malformed metadata never fails
+     * the message, while database persistence failures propagate so the enclosing transaction
+     * rolls back cleanly instead of committing a message without its attachment rows.
+     */
+    internal suspend fun recordGroupAttachments(
+        chatRoomId: String,
+        innerEvent: com.vitorpamplona.quartz.nip01Core.core.Event,
+        epoch: Long,
+        messageExpiresAt: kotlin.time.Instant? = null,
+    ) {
+        if (innerEvent.kind != com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND) return
+        if (innerEvent.tags.none { it.isNotEmpty() && it[0] == "imeta" }) return
+        val records = try {
+            mobi.giza.compose.nostr.media.AttachmentRecords.fromGroupMessage(
+                messageEventId = innerEvent.id.lowercase(),
+                chatRoomId = chatRoomId,
+                tags = innerEvent.tags,
+                epoch = epoch,
+                sentAt = kotlin.time.Instant.fromEpochSeconds(innerEvent.createdAt),
+                messageExpiresAt = messageExpiresAt,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.w("Could not parse the attachments of ${innerEvent.id.take(8)}…: ${e.message}")
+            return
+        }
+        records.forEach { database.chatAttachmentDao().insertIfAbsent(it) }
+    }
+
+    /**
+     * The file a NIP-17 kind-15 message carries, recorded to be fetched (Phase 6), once its room
+     * has been filed with the message. A row for a room that does not exist would fail the
+     * transaction, so one that is somehow missing is skipped. Malformed metadata is skipped, while
+     * database persistence failures propagate so the enclosing transaction rolls back cleanly.
+     */
+    internal suspend fun recordFileMessageAttachment(payload: mobi.giza.compose.database.model.GiftWrapPayload) {
+        if (payload.kind != com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND) return
+        if (database.chatRoomDao().findChatRoomById(payload.chatRoomId) == null) return
+        val record = try {
+            mobi.giza.compose.nostr.media.AttachmentRecords.fromFileMessage(
+                messageEventId = payload.id,
+                chatRoomId = payload.chatRoomId,
+                content = payload.content,
+                tags = payload.tags,
+                sentAt = payload.createdAt,
+                messageExpiresAt = payload.expiresAt,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.w("Could not parse the attachment of ${payload.id.take(8)}…: ${e.message}")
+            return
+        }
+        record?.let { database.chatAttachmentDao().insertIfAbsent(it) }
+    }
 }

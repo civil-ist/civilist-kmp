@@ -100,7 +100,7 @@ object ChatReplies {
         val insideEarlierNoticeRun: Boolean,
     )
 
-    /** Case-insensitive in-room search match over resolved message content or sender display name. */
+    /** Case-insensitive in-room search match over resolved content, a link preview's title, or the sender's name. */
     fun matchesSearchQuery(
         message: LocalChatMessage,
         query: String,
@@ -110,6 +110,9 @@ object ChatReplies {
         if (needle.isEmpty()) return false
         val resolvedText = resolveMentionsPlain(message.chatMessage.content, resolveName)
         if (resolvedText.contains(needle, ignoreCase = true)) return true
+        // What the card under the message says is part of what a reader saw there.
+        // docs/link-previews.md, Phase 6.
+        if (message.linkPreview?.title?.contains(needle, ignoreCase = true) == true) return true
         val senderName = message.profile?.humanReadableNameOrPubkey()
             ?: resolveName(message.chatMessage.senderPublicKey)
         return senderName.contains(needle, ignoreCase = true)

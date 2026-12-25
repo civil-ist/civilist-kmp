@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 import mobi.giza.compose.ui.composable.widgets.chat.buildMarkdownAnnotatedString
@@ -173,5 +174,85 @@ class ChatMarkdownTest {
         val hugeBlocks = ChatMarkdown.parse(huge)
         val hugePara = assertIs<ChatMarkdown.Block.Paragraph>(hugeBlocks.single())
         assertEquals(huge, assertIs<ChatMarkdown.Inline.Text>(hugePara.inlines.single()).text)
+    }
+
+    @Test
+    fun `links bare URLs, leaves trailing punctuation out, and never links inside code`() {
+        fun links(text: String) = ChatMarkdown.linkedUrls(text)
+
+        assertEquals(listOf("https://example.com/page"), links("see https://example.com/page."))
+        assertEquals(listOf("https://example.com/a?b=c"), links("(https://example.com/a?b=c)"))
+        assertEquals(
+            listOf("https://en.wikipedia.org/wiki/Foo_(bar)"),
+            links("(see https://en.wikipedia.org/wiki/Foo_(bar))"),
+        )
+        assertEquals(listOf("http://example.org"), links("old: http://example.org!"))
+        assertEquals(listOf("https://a.example", "https://b.example"), links("https://a.example, then https://b.example;"))
+        assertEquals(emptyList(), links("in `https://example.com` code"))
+        assertEquals(emptyList(), links("```\nhttps://example.com\n```"))
+        assertEquals(emptyList(), links("xhttps://example.com is not a link"))
+        assertEquals(emptyList(), links("https:// alone"))
+        assertEquals(listOf("https://example.com/x"), links("**https://example.com/x**"))
+
+        // The bubble gets a Link labelled with its own URL, so no host hint is appended.
+        val para = assertIs<ChatMarkdown.Block.Paragraph>(ChatMarkdown.parse("go to https://example.com/x now").single())
+        val link = para.inlines.filterIsInstance<ChatMarkdown.Inline.Link>().single()
+        assertEquals("https://example.com/x", link.label)
+        val rendered = buildMarkdownAnnotatedString(
+            inlines = para.inlines,
+            resolveName = { it },
+            mentionColor = { Color.Unspecified },
+            inlineCodeBg = Color.LightGray,
+            inlineCodeFg = Color.Black,
+            linkColor = Color.Blue,
+        )
+        assertEquals("go to https://example.com/x now", rendered.text)
+
+        // Markdown links keep coming first, and their URL is what is listed.
+        assertEquals(listOf("https://evil.example/phish"), links("[verify](https://evil.example/phish)"))
+    }
+
+    @Test
+    fun `adversarial bare URL runs stay linear`() {
+        val payloads = listOf(
+            "http://".repeat(9_000),
+            "http:///".repeat(8_000),
+            "http:///".repeat(250),
+            "https://?".repeat(200),
+            "http://:".repeat(250),
+            "https://#".repeat(200),
+            "https://@".repeat(200),
+            "https://a.b" + ")".repeat(60_000),
+            " https://x.y/(".repeat(4_000),
+        )
+        val elapsed = measureTime {
+            for (payload in payloads) assertTrue(ChatMarkdown.parse(payload).isNotEmpty())
+        }
+        assertTrue(elapsed.inWholeMilliseconds < 1_000L, "took ${elapsed.inWholeMilliseconds}ms")
+        assertEquals(listOf("https://example.com"), ChatMarkdown.linkedUrls("http:///https://example.com"))
+    }
+
+    @Test
+    fun `rejects embedded credentials, backslashes, and ambiguous authorities`() {
+        val ambiguous = listOf(
+            "https://user:pass@bank.com/login",
+            "https://@bank.com/login",
+            "https://evil.com\\@bank.com/login",
+            "https://evil.com\\\\@bank.com/login",
+            "https://bank.com\\evil.com/",
+            "https://bank.com:0/login",
+            "https://bank.com:-0/login",
+            "https://bank.com:/login",
+            "https://bank.com:+443/login",
+            "https://bank.com:65536/login",
+            "https://bank.com:abc/login",
+        )
+        ambiguous.forEach { url ->
+            assertFalse(ChatMarkdown.isSafeHttpUrl(url), "expected unsafe: $url")
+            assertNull(ChatMarkdown.extractUrlHostOrNull(url), "expected null host: $url")
+        }
+        assertEquals("bank.com", ChatMarkdown.extractUrlHostOrNull("https://bank.com/login"))
+        assertEquals("bank.com", ChatMarkdown.extractUrlHostOrNull("https://bank.com:8443/login"))
+        assertEquals("[2001:db8::1]", ChatMarkdown.extractUrlHostOrNull("https://[2001:db8::1]:443/login"))
     }
 }

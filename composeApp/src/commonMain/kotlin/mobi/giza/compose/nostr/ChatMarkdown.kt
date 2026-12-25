@@ -1,5 +1,8 @@
 package mobi.giza.compose.nostr
 
+import io.ktor.http.Url
+import mobi.giza.compose.network.RemoteMediaPolicy
+
 /**
  * Pure-Kotlin, strictly linear-time (`O(n)`), dependency-free Markdown parser tailored for
  * Giza chat messages and AI agent replies (PR reviews, code snippets, bullet lists, inline code,
@@ -9,7 +12,8 @@ package mobi.giza.compose.nostr
  * - Standalone JSON objects (e.g. signed Nostr events) are preserved verbatim (`content`
  *   untrimmed) as a `json` code block so signed payloads are never altered.
  * - Inline links only accept `http://` and `https://` schemes (never `javascript:`, `file:`,
- *   or `data:`).
+ *   or `data:`). A bare `http(s)://` URL in the text is linked to itself, with trailing
+ *   punctuation left out of it ([bareUrlEnd]).
  * - Underscore emphasis requires non-alphanumeric boundaries so `snake_case_identifiers` stay
  *   plain text.
  * - Precomputed monotonic closing-delimiter cursors, single-pass link scanning, strict nesting
@@ -411,6 +415,7 @@ object ChatMarkdown {
         }
 
         var i = 0
+        var cachedUrlRunEnd = -1
         val n = text.length
         while (i < n) {
             val ch = text[i]
@@ -439,7 +444,31 @@ object ChatMarkdown {
                 }
             }
 
-            // 3. Bold: **...** or __...__
+            // 3. Bare URL: https://... or http://..., linked to itself. docs/link-previews.md,
+            // Phase 1. A run too long to be a link is taken whole as text, so a long run of
+            // `http://http://…` is scanned once rather than once per prefix.
+            if ((ch == 'h' || ch == 'H') && isWordBoundaryBefore(text, i) && hasHttpPrefixAt(text, i)) {
+                val runEnd = if (i < cachedUrlRunEnd) {
+                    cachedUrlRunEnd
+                } else {
+                    urlRunEnd(text, i).also { cachedUrlRunEnd = it }
+                }
+                val urlEnd = bareUrlEnd(text, i, runEnd)
+                if (urlEnd > i) {
+                    flushBuf()
+                    val url = text.substring(i, urlEnd)
+                    out += Inline.Link(label = url, url = url)
+                    i = urlEnd
+                    continue
+                }
+                if (runEnd - i > MAX_LINK_URL_CHARS) {
+                    buf.append(text, i, runEnd)
+                    i = runEnd
+                    continue
+                }
+            }
+
+            // 4. Bold: **...** or __...__
             if (ch == '*' && i + 1 < n && text[i + 1] == '*' && i + 2 < n && text[i + 2] != ' ') {
                 val close = closers.nextDoubleStar(i + 3)
                 if (close > i + 2) {
@@ -461,7 +490,7 @@ object ChatMarkdown {
                 }
             }
 
-            // 4. Strikethrough: ~~...~~
+            // 5. Strikethrough: ~~...~~
             if (ch == '~' && i + 1 < n && text[i + 1] == '~' && i + 2 < n && text[i + 2] != ' ') {
                 val close = closers.nextDoubleTilde(i + 3)
                 if (close > i + 2) {
@@ -472,7 +501,7 @@ object ChatMarkdown {
                 }
             }
 
-            // 5. Italic: *...* or _..._ (single-line; underscore requires word boundaries)
+            // 6. Italic: *...* or _..._ (single-line; underscore requires word boundaries)
             if (ch == '*' && i + 1 < n && text[i + 1] != '*' && text[i + 1] != ' ') {
                 val close = closers.nextSingleStar(i + 2)
                 if (close > i + 1 && closers.sameLine(i + 1, close)) {
@@ -550,30 +579,135 @@ object ChatMarkdown {
         return ParsedLink(label = label, url = url, nextIndex = k + 1)
     }
 
-    internal fun isSafeHttpUrl(url: String): Boolean {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
-        val lower = trimmed.lowercase()
-        return (lower.startsWith("https://") && trimmed.length > 8) ||
-            (lower.startsWith("http://") && trimmed.length > 7)
+    private fun httpSchemeLengthAt(text: String, start: Int): Int = when {
+        text.regionMatches(start, "https://", 0, 8, ignoreCase = true) -> 8
+        text.regionMatches(start, "http://", 0, 7, ignoreCase = true) -> 7
+        else -> -1
+    }
+
+    private fun hasHttpPrefixAt(text: String, start: Int): Boolean =
+        httpSchemeLengthAt(text, start) > 0
+
+    /** Characters that end a bare URL as surely as whitespace does. */
+    private fun endsUrlRun(c: Char): Boolean =
+        c.isWhitespace() || c == '<' || c == '>' || c == '"' || c == '`'
+
+    private fun urlRunEnd(text: String, start: Int): Int {
+        var k = start
+        while (k < text.length && !endsUrlRun(text[k])) k += 1
+        return k
     }
 
     /**
-     * Extracts the lowercase host from a validated `http://` or `https://` URL, or null.
-     * Used to surface link destinations when a Markdown link label hides a different domain.
+     * Where the bare URL starting at [start] ends, or -1 if the run up to [runEnd] is not one.
+     *
+     * Trailing `.,;:!?'*~` belong to the sentence rather than the URL and are left out. A
+     * trailing `)`, `]` or `}` is left out unless it closes one the URL opened, so
+     * `(see https://en.wikipedia.org/wiki/Foo_(bar))` keeps exactly one `)`. The counts are
+     * taken once and decremented as characters are trimmed, so this is linear in the run.
+     */
+    internal fun bareUrlEnd(text: String, start: Int, runEnd: Int = urlRunEnd(text, start)): Int {
+        val schemeLen = httpSchemeLengthAt(text, start)
+        if (schemeLen < 0) return -1
+        val afterScheme = start + schemeLen
+        if (afterScheme >= runEnd || text[afterScheme] in "/?:@#") return -1
+        if (runEnd - start > MAX_LINK_URL_CHARS + 16) return -1
+        val opens = IntArray(3)
+        val closes = IntArray(3)
+        for (k in start until runEnd) {
+            when (text[k]) {
+                '(' -> opens[0] += 1
+                ')' -> closes[0] += 1
+                '[' -> opens[1] += 1
+                ']' -> closes[1] += 1
+                '{' -> opens[2] += 1
+                '}' -> closes[2] += 1
+            }
+        }
+        var end = runEnd
+        while (end > start) {
+            val c = text[end - 1]
+            val bracket = when (c) {
+                ')' -> 0
+                ']' -> 1
+                '}' -> 2
+                else -> -1
+            }
+            when {
+                c in ".,;:!?'*~" -> end -= 1
+                bracket >= 0 && closes[bracket] > opens[bracket] -> {
+                    closes[bracket] -= 1
+                    end -= 1
+                }
+                else -> break
+            }
+        }
+        if (end - start > MAX_LINK_URL_CHARS) return -1
+        val url = text.substring(start, end)
+        if (!isSafeHttpUrl(url) || extractUrlHostOrNull(url) == null) return -1
+        return end
+    }
+
+    /**
+     * Every URL [content] renders as a link, in order: Markdown links and bare URLs, never one
+     * inside a code span or block. The bubble and docs/link-previews.md's preview rules read
+     * the same list, so a preview can only ever be for a link the reader can see and tap.
+     */
+    fun linkedUrls(content: String): List<String> {
+        val urls = ArrayList<String>()
+        fun walk(inlines: List<Inline>) {
+            for (inline in inlines) {
+                when (inline) {
+                    is Inline.Link -> urls += inline.url
+                    is Inline.Bold -> walk(inline.children)
+                    is Inline.Italic -> walk(inline.children)
+                    is Inline.Strikethrough -> walk(inline.children)
+                    is Inline.Text, is Inline.Code -> Unit
+                }
+            }
+        }
+        for (block in parse(content)) {
+            when (block) {
+                is Block.Heading -> walk(block.inlines)
+                is Block.Paragraph -> walk(block.inlines)
+                is Block.BulletList -> block.items.forEach(::walk)
+                is Block.OrderedList -> block.items.forEach { walk(it.inlines) }
+                is Block.BlockQuote -> walk(block.inlines)
+                is Block.CodeBlock, Block.HorizontalRule -> Unit
+            }
+        }
+        return urls
+    }
+
+    internal fun isSafeHttpUrl(url: String): Boolean {
+        return extractUrlHostOrNull(url) != null
+    }
+
+    /**
+     * Extracts the lowercase host from a validated `http://` or `https://` URL using Ktor's [Url]
+     * parser so host verification matches the HTTP client, rejecting embedded credentials,
+     * backslashes, control characters, and ambiguous authorities.
      */
     internal fun extractUrlHostOrNull(url: String): String? {
-        if (!isSafeHttpUrl(url)) return null
-        val afterScheme = url.substringAfter("://")
-        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        val hostPort = authority.substringAfterLast('@')
-        if (hostPort.isEmpty()) return null
-        val host = if (hostPort.startsWith('[')) {
-            hostPort.substringBefore(']') + "]"
-        } else {
-            hostPort.substringBefore(':')
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f || it == '\\' }) {
+            return null
         }
-        return host.lowercase().ifEmpty { null }
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        val afterScheme = trimmed.substringAfter("://")
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty() || '@' in authority || !RemoteMediaPolicy.hasValidOptionalPort(authority)) return null
+        val parsed = try {
+            Url(trimmed)
+        } catch (_: Exception) {
+            return null
+        }
+        val scheme = parsed.protocol.name.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (parsed.user != null || parsed.password != null) return null
+        if (parsed.port !in 1..65535) return null
+        return parsed.host.trim().lowercase().ifEmpty { null }
     }
 
     private fun isWordBoundaryBefore(text: String, idx: Int): Boolean =

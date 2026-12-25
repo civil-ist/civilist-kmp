@@ -10,8 +10,10 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import androidx.room3.useReaderConnection
 import androidx.room3.useWriterConnection
 import mobi.giza.compose.database.builder.SecureDeleteDriver
+import mobi.giza.compose.database.builder.enforceSynchronousFullSql
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
 import mobi.giza.compose.database.model.ChatRoom
@@ -196,6 +198,101 @@ class SecureDeleteJvmTest {
             }
         } finally {
             connections.forEach { it.close() }
+        }
+    }
+
+    private fun readSynchronousPragma(connection: SQLiteConnection): Long =
+        connection.prepare("PRAGMA synchronous").use { statement ->
+            assertTrue(statement.step())
+            statement.getLong(0)
+        }
+
+    @Test
+    fun `every file-backed connection enforces synchronous FULL and blocks downgrades while keeping in-memory exempt`() {
+        val driver = SecureDeleteDriver(BundledSQLiteDriver())
+        val path = File(directory, "sync-pragma.db").absolutePath
+        val fileConnections = List(3) { driver.open(path) }
+        try {
+            fileConnections.forEach { connection ->
+                assertEquals(2L, readSynchronousPragma(connection), "file-backed connection must start at FULL (2)")
+                connection.execSQL("PRAGMA synchronous = NORMAL")
+                assertEquals(2L, readSynchronousPragma(connection), "PRAGMA synchronous = NORMAL must be clamped to FULL (2)")
+                connection.execSQL("PRAGMA synchronous = OFF")
+                assertEquals(2L, readSynchronousPragma(connection), "PRAGMA synchronous = OFF must be clamped to FULL (2)")
+                connection.execSQL("PRAGMA synchronous = 1")
+                assertEquals(2L, readSynchronousPragma(connection), "PRAGMA synchronous = 1 must be clamped to FULL (2)")
+                connection.execSQL("PRAGMA synchronous(0)")
+                assertEquals(2L, readSynchronousPragma(connection), "PRAGMA synchronous(0) must be clamped to FULL (2)")
+                connection.execSQL("PRAGMA main.synchronous = 'normal'")
+                assertEquals(2L, readSynchronousPragma(connection), "PRAGMA main.synchronous = 'normal' must be clamped to FULL (2)")
+                connection.execSQL("/* room */ PRAGMA synchronous = NORMAL;")
+                assertEquals(2L, readSynchronousPragma(connection), "commented PRAGMA synchronous = NORMAL must be clamped to FULL (2)")
+                connection.execSQL("PRAGMA synchronous = EXTRA")
+                assertEquals(3L, readSynchronousPragma(connection), "PRAGMA synchronous = EXTRA (3) must remain allowed")
+                connection.execSQL("PRAGMA synchronous = FULL")
+                assertEquals(2L, readSynchronousPragma(connection))
+            }
+        } finally {
+            fileConnections.forEach { it.close() }
+        }
+
+        // In-memory connections still enable secure_delete = ON, and are NOT forced to synchronous = FULL.
+        val memConnection = driver.open(":memory:")
+        try {
+            val secureDelete = memConnection.prepare("PRAGMA secure_delete").use { stmt ->
+                assertTrue(stmt.step())
+                stmt.getLong(0)
+            }
+            assertEquals(1L, secureDelete)
+            memConnection.execSQL("PRAGMA synchronous = NORMAL")
+            assertEquals(1L, readSynchronousPragma(memConnection), ":memory: connection must not clamp PRAGMA synchronous")
+        } finally {
+            memConnection.close()
+        }
+    }
+
+    @Test
+    fun `enforceSynchronousFullSql only rewrites main synchronous downgrades`() {
+        assertEquals("PRAGMA synchronous = FULL", enforceSynchronousFullSql("PRAGMA synchronous = NORMAL"))
+        assertEquals("PRAGMA synchronous = FULL", enforceSynchronousFullSql("pragma synchronous=off"))
+        assertEquals("PRAGMA synchronous = FULL", enforceSynchronousFullSql("PRAGMA `main`.synchronous = \"1\""))
+        assertEquals("PRAGMA synchronous = FULL", enforceSynchronousFullSql("PRAGMA [main].synchronous(0)"))
+        assertEquals("PRAGMA synchronous;", enforceSynchronousFullSql("PRAGMA synchronous;"))
+        assertEquals("PRAGMA main.synchronous", enforceSynchronousFullSql("PRAGMA main.synchronous"))
+        assertEquals("PRAGMA synchronous = FULL", enforceSynchronousFullSql("PRAGMA synchronous = FULL"))
+        assertEquals("PRAGMA synchronous = 2", enforceSynchronousFullSql("PRAGMA synchronous = 2"))
+        assertEquals("PRAGMA synchronous = EXTRA", enforceSynchronousFullSql("PRAGMA synchronous = EXTRA"))
+        assertEquals("PRAGMA temp.synchronous = OFF", enforceSynchronousFullSql("PRAGMA temp.synchronous = OFF"))
+        assertEquals("SELECT 'PRAGMA synchronous = OFF'", enforceSynchronousFullSql("SELECT 'PRAGMA synchronous = OFF'"))
+    }
+
+    @Test
+    fun `Room GizaDatabase in WAL mode keeps synchronous FULL on both writer and reader connections`() = runBlocking {
+        val db = getRoomDatabase(builder())
+        try {
+            val writerModeAndSync = db.useWriterConnection { transactor ->
+                val journalMode = transactor.usePrepared("PRAGMA journal_mode") { stmt ->
+                    assertTrue(stmt.step())
+                    stmt.getText(0).lowercase()
+                }
+                val sync = transactor.usePrepared("PRAGMA synchronous") { stmt ->
+                    assertTrue(stmt.step())
+                    stmt.getLong(0)
+                }
+                journalMode to sync
+            }
+            assertEquals("wal", writerModeAndSync.first)
+            assertEquals(2L, writerModeAndSync.second, "Room WAL writer connection must run at synchronous = FULL (2)")
+
+            val readerSync = db.useReaderConnection { transactor ->
+                transactor.usePrepared("PRAGMA synchronous") { stmt ->
+                    assertTrue(stmt.step())
+                    stmt.getLong(0)
+                }
+            }
+            assertEquals(2L, readerSync, "Room WAL reader connection must run at synchronous = FULL (2)")
+        } finally {
+            db.close()
         }
     }
 }

@@ -10,7 +10,6 @@ import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
 import mobi.giza.android.background.BackgroundSyncWorker
 import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.GizaGlobal
 import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.identity.remote.Nip55AndroidBridge
@@ -56,11 +55,7 @@ class GizaApplication: Application() {
 
         // Every launch, so a schedule lost to a cleared app or a reinstall comes back. KEEP leaves
         // one already there alone. docs/notifications-and-background-sync.md, Phase 10.
-        if (ExperimentalFeatures.backgroundSync) {
-            BackgroundSyncWorker.schedule(this)
-        } else {
-            BackgroundSyncWorker.cancel(this)
-        }
+        BackgroundSyncWorker.schedule(this)
     }
 
     fun getGlobalPrefs(): GlobalPrefs {

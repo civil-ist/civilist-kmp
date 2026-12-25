@@ -32,7 +32,7 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     // quartz, mls-kmp, marmot-kmp and crypto-kmp are released on Nostr + Blossom, not Maven Central,
     // from quartz 2.19.0, mls 1.3.1, marmot 2.3.0 and crypto 2.1.1; the app is now on the
-    // marmot 3.6.0 cohort. Magpie serves the groups below
+    // marmot 3.8.0 cohort. Magpie serves the groups below
     // and nothing else, trusting only the key vitorpamplona.com's nostr.json names as `releases`;
     // gradle/magpie.lock pins that key and the manifest of every module resolved. Needs a Java 21
     // daemon (gradle/gradle-daemon-jvm.properties). docs/quartz-mls-marmot-update.md
@@ -61,5 +61,13 @@ includeBuild("lightning-kmp-app") {
         // the submodule's project stays named :library (compose-resources derives the Res package
         // from it); only the coordinate consumers declare is renamed.
         substitute(module("fr.acinq.phoenix:lightning-kmp-app")).using(project(":library"))
+    }
+}
+
+// Composite build: libtorrent, for files in chat over WebTorrent (docs/p2p-media-webtorrent.md, D14).
+// Its native build -- OpenSSL, Boost's headers and libtorrent, from source -- runs inside this one.
+includeBuild("libtorrent-kmp") {
+    dependencySubstitution {
+        substitute(module("ac.cinema.libtorrent:libtorrent-kmp")).using(project(":library"))
     }
 }

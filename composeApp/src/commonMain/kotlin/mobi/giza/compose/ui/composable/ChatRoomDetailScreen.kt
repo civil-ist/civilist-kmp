@@ -33,8 +33,12 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.HourglassBottom
+import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.notes_to_self_storage_supporting
+import mobi.giza.compose.resources.notes_to_self_storage
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
@@ -91,7 +95,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GroupKeyState
 import mobi.giza.compose.database.model.GroupSignedEvent
@@ -102,6 +105,7 @@ import mobi.giza.compose.database.model.intermdiate.LocalParticipant
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.extensions.inComparableGroups
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.MarmotGroupName
 import mobi.giza.compose.managers.SubgroupManager
@@ -137,6 +141,16 @@ import mobi.giza.compose.resources.direct_message_detail
 import mobi.giza.compose.resources.direct_message_functionality_will_be_here
 import mobi.giza.compose.resources.disappearing_messages
 import mobi.giza.compose.resources.disappearing_messages_room_supporting
+import mobi.giza.compose.resources.allow_peer_to_peer_files
+import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting
+import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting_signed
+import mobi.giza.compose.resources.peer_to_peer_files_changed
+import androidx.compose.material.icons.filled.Cloud
+import mobi.giza.compose.nostr.media.BlossomServerCheck
+import mobi.giza.compose.ui.composable.widgets.chat.FileServerDialog
+import mobi.giza.compose.resources.file_server
+import mobi.giza.compose.resources.file_server_none
+import mobi.giza.compose.resources.file_server_saved
 import mobi.giza.compose.resources.disband_group
 import mobi.giza.compose.resources.disband_group_confirm_title
 import mobi.giza.compose.resources.disband_group_explainer
@@ -163,6 +177,22 @@ import mobi.giza.compose.resources.let_anyone_on_nostr_write_to_the_group_privat
 import mobi.giza.compose.resources.member_of_confederation
 import mobi.giza.compose.resources.member_removal_requested
 import mobi.giza.compose.resources.members_count
+import mobi.giza.compose.resources.multi_device_enable_action
+import mobi.giza.compose.resources.multi_device_enable_confirm_body
+import mobi.giza.compose.resources.multi_device_enable_confirm_body_governed
+import mobi.giza.compose.resources.multi_device_enable_confirm_title
+import mobi.giza.compose.resources.multi_device_enable_failed
+import mobi.giza.compose.resources.multi_device_enabled_snackbar
+import mobi.giza.compose.resources.multi_device_propose_action
+import mobi.giza.compose.resources.multi_device_proposed_snackbar
+import mobi.giza.compose.resources.multi_device_support
+import mobi.giza.compose.resources.multi_device_support_active
+import mobi.giza.compose.resources.multi_device_support_device_limit
+import mobi.giza.compose.resources.multi_device_support_eligible
+import mobi.giza.compose.resources.multi_device_support_eligible_governed
+import mobi.giza.compose.resources.multi_device_support_legacy
+import mobi.giza.compose.resources.multi_device_support_members_not_ready
+import mobi.giza.compose.resources.multi_device_support_not_admin
 import mobi.giza.compose.resources.mute_notifications
 import mobi.giza.compose.resources.mute_notifications_supporting
 import mobi.giza.compose.resources.n_confederation_proposals
@@ -267,6 +297,8 @@ import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
 import mobi.giza.compose.ui.composable.widgets.QrCodeScannerSheet
 import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
+import mobi.giza.compose.ui.view.state.MultiDeviceRoomStatus
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
 import mobi.giza.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
 import mobi.giza.compose.ui.composable.widgets.dialogs.PasteNostrConnectDialog
@@ -340,6 +372,7 @@ fun ChatRoomDetailScreen(
     val adminChangeRequested = stringResource(Res.string.admin_change_requested)
     val steppingDownToLeave = stringResource(Res.string.stepping_down_to_leave)
     val changeProposed = stringResource(Res.string.change_proposed)
+    val peerToPeerFilesChanged = stringResource(Res.string.peer_to_peer_files_changed)
     val stepDownRequested = stringResource(Res.string.step_down_requested)
     val adminOfferSent = stringResource(Res.string.admin_offer_sent)
     val promotionAccepted = stringResource(Res.string.promotion_accepted)
@@ -354,6 +387,18 @@ fun ChatRoomDetailScreen(
     val rotationHeldAfterRemoval = stringResource(Res.string.rotation_held_after_removal)
     val foundersInvited = stringResource(Res.string.founding_members_invited)
     val foundersHaveNoKeyPackage = stringResource(Res.string.founding_members_have_no_key_package)
+    val multiDeviceEnabledSnackbar = stringResource(Res.string.multi_device_enabled_snackbar)
+    val multiDeviceProposedSnackbar = stringResource(Res.string.multi_device_proposed_snackbar)
+    val multiDeviceEnableFailed = stringResource(Res.string.multi_device_enable_failed)
+    var confirmingMultiDeviceEnable by remember { mutableStateOf<MultiDeviceRoomStatus.EligibleForAdmin?>(null) }
+
+    // "Allow peer-to-peer files": a commit, or in a governed room a proposal for the group's
+    // signature, so what is said afterwards is which one it was. docs/p2p-media-webtorrent.md, D6.
+    val onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit = { state, allowed ->
+        chatRoomDetailViewModel.setPeerToPeerFiles(state.localChatRoom, allowed) { failure ->
+            notify(failure ?: if (state.settingsNeedGroupSignature) changeProposed else peerToPeerFilesChanged)
+        }
+    }
 
     chatRoomDetailViewModel.rotationOffer?.let { offer ->
         AlertDialog(
@@ -428,6 +473,18 @@ fun ChatRoomDetailScreen(
                 }
             }
             is ChatRoomDetailUIState.Loaded -> {
+                // A room of one has nothing to govern: no members, no keys, no ceremonies. What is
+                // left is how long notes last and where they are kept (docs/notes-to-self.md, D7).
+                if (chatRoomDetailUIState.localChatRoom.isNotesToSelf) {
+                    NotesToSelfDetail(
+                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                        onOpenDisappearing = {
+                            onNavigateToRoute.invoke(DisappearingMessagesRoute(activeUserPublicKey, chatRoomId))
+                        },
+                        onNavigateBack = onNavigateBack,
+                    )
+                    return@ScreenStateTransition
+                }
                 var confirmingAdminChange by remember { mutableStateOf<Pair<MemberAction, HexKey>?>(null) }
                 var isLeavingAsAdmin by remember { mutableStateOf(false) }
                 var pendingDangerAction by remember { mutableStateOf<DangerAction?>(null) }
@@ -532,6 +589,58 @@ fun ChatRoomDetailScreen(
                 val isMarmot = chatRoomDetailUIState.localChatRoom.chatRoom.mlsGroupState != null
                 val room = chatRoomDetailUIState.localChatRoom.chatRoom
                 val actionPending = chatRoomDetailViewModel.isActionPending.value
+                confirmingMultiDeviceEnable?.let { eligible ->
+                    AlertDialog(
+                        onDismissRequest = { confirmingMultiDeviceEnable = null },
+                        title = { Text(stringResource(Res.string.multi_device_enable_confirm_title)) },
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (eligible.governed) {
+                                        Res.string.multi_device_enable_confirm_body_governed
+                                    } else {
+                                        Res.string.multi_device_enable_confirm_body
+                                    }
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !actionPending,
+                                onClick = {
+                                    confirmingMultiDeviceEnable = null
+                                    chatRoomDetailViewModel.activateAccountDevices(
+                                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                                        onDone = { outcome ->
+                                            notify(
+                                                when (outcome) {
+                                                    AccountDevicesActivationResult.ACTIVATED -> multiDeviceEnabledSnackbar
+                                                    AccountDevicesActivationResult.PROPOSED_FOR_QUORUM -> multiDeviceProposedSnackbar
+                                                }
+                                            )
+                                        },
+                                        onFailed = { failure -> notify(failure ?: multiDeviceEnableFailed) },
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (eligible.governed) {
+                                            Res.string.multi_device_propose_action
+                                        } else {
+                                            Res.string.multi_device_enable_action
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmingMultiDeviceEnable = null }) {
+                                Text(stringResource(Res.string.not_now))
+                            }
+                        },
+                    )
+                }
                 val shareStandingByKey = remember(chatRoomDetailUIState.shares) {
                     chatRoomDetailUIState.shares?.members?.associate { it.publicKey to it.standing }.orEmpty()
                 }
@@ -668,11 +777,14 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                 )
                             }
 
@@ -752,11 +864,14 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                     membersBetweenGovernanceAndPreferences = {
                                         membersSection(
                                             activeUserPublicKey = activeUserPublicKey,
@@ -998,11 +1113,14 @@ private fun LazyListScope.hubSections(
     groupBunkerManager: GroupBunkerManager?,
     reindexState: ChatRoomDetailViewModel.ReindexState,
     onReindex: () -> Unit,
+    canEnableMultiDevice: Boolean,
+    onEnableMultiDevice: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
     onShowSigningKey: () -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     onLeaveClicked: () -> Unit,
     onDisbandClicked: () -> Unit,
     onDeleteClicked: () -> Unit,
+    onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit,
     membersBetweenGovernanceAndPreferences: (LazyListScope.() -> Unit)? = null,
 ) {
     if (isMarmot) {
@@ -1247,7 +1365,7 @@ private fun LazyListScope.hubSections(
 
                 // Secrets stored with the group, for the holders of its key
                 // (docs/group-stored-secrets.md, Phase 8).
-                if (ExperimentalFeatures.storedSecrets && isMarmot && LocalCanSign.current) {
+                if (isMarmot && LocalCanSign.current) {
                     if (needsDivider) SectionDivider()
                     DetailNavRow(
                         icon = Icons.Default.Lock,
@@ -1303,27 +1421,25 @@ private fun LazyListScope.hubSections(
                         needsDivider = true
                     }
 
-                    if (ExperimentalFeatures.confederation) {
-                        if (needsDivider) SectionDivider()
-                        DetailNavRow(
-                            icon = Icons.Default.Hub,
-                            headline = stringResource(Res.string.confederations),
-                            supporting = when (val count = uiState.confederationProposalCount) {
-                                0 -> stringResource(Res.string.no_confederations_yet)
-                                1 -> stringResource(Res.string.one_confederation_proposal)
-                                else -> stringResource(Res.string.n_confederation_proposals, count)
-                            },
-                            onClick = {
-                                onNavigateToRoute.invoke(
-                                    ConfederationsRoute(
-                                        activeUserPublicKey = activeUserPublicKey,
-                                        chatRoomId = chatRoomId,
-                                    )
+                    if (needsDivider) SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Hub,
+                        headline = stringResource(Res.string.confederations),
+                        supporting = when (val count = uiState.confederationProposalCount) {
+                            0 -> stringResource(Res.string.no_confederations_yet)
+                            1 -> stringResource(Res.string.one_confederation_proposal)
+                            else -> stringResource(Res.string.n_confederation_proposals, count)
+                        },
+                        onClick = {
+                            onNavigateToRoute.invoke(
+                                ConfederationsRoute(
+                                    activeUserPublicKey = activeUserPublicKey,
+                                    chatRoomId = chatRoomId,
                                 )
-                            },
-                        )
-                        needsDivider = true
-                    }
+                            )
+                        },
+                    )
+                    needsDivider = true
 
                     if (uiState.canProposeAsGroup && identityCanSign) {
                         if (needsDivider) SectionDivider()
@@ -1443,6 +1559,78 @@ private fun LazyListScope.hubSections(
                     },
                 )
 
+                // This person's own file server for this chat, or peer to peer only (D8), with what
+                // peer to peer costs said where it is chosen (D12). docs/p2p-media-webtorrent.md, Phase 8.
+                if (room.leftGroupAt == null) {
+                    val fileServerScope = rememberCoroutineScope()
+                    val fileServerSaved = stringResource(Res.string.file_server_saved)
+                    val notifyFileServer = rememberNotifier(fileServerScope)
+                    var fileServer by rememberSaveable(room.id) { mutableStateOf(room.blossomServerUrl) }
+                    var showFileServer by remember { mutableStateOf(false) }
+                    SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Cloud,
+                        headline = stringResource(Res.string.file_server),
+                        supporting = fileServer ?: stringResource(Res.string.file_server_none),
+                        onClick = {
+                            showFileServer = true
+                            // The person's own server list, asked for as the picker opens: it
+                            // suggests from it as soon as a relay answers.
+                            fileServerScope.launch { chatRepository.requestBlossomServerList(room.userPublicKey) }
+                        },
+                    )
+                    if (showFileServer) {
+                        val suggestions by remember(room.userPublicKey) {
+                            chatRepository.observeBlossomServersOf(room.userPublicKey)
+                        }.collectAsState(initial = emptyList())
+                        // The hardened client: a typed address is anyone's, loopback and the LAN included.
+                        val http = remember { mobi.giza.compose.network.SafeRemoteMediaHttpClient.createBlossomClient() }
+                        androidx.compose.runtime.DisposableEffect(http) { onDispose { http.close() } }
+                        FileServerDialog(
+                            current = fileServer,
+                            suggestions = suggestions,
+                            check = { address -> BlossomServerCheck.check(address, http) },
+                            onSave = { url ->
+                                showFileServer = false
+                                fileServer = url
+                                fileServerScope.launch {
+                                    chatRepository.setChatRoomBlossomServer(room.id, url)
+                                    notifyFileServer(fileServerSaved)
+                                }
+                            },
+                            onDismiss = { showFileServer = false },
+                        )
+                    }
+                }
+
+                // The group's signed media policy, not this device's preference: every member
+                // reads the same answer, and only an admin changes it. docs/p2p-media-webtorrent.md, D6.
+                uiState.peerToPeerFiles?.let { allowed ->
+                    SectionDivider()
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.minimumInteractiveComponentSize().clickable(enabled = uiState.canGovern) {
+                            onPeerToPeerFilesChange(uiState, !allowed)
+                        },
+                        headlineContent = { Text(stringResource(Res.string.allow_peer_to_peer_files)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (uiState.settingsNeedGroupSignature) Res.string.allow_peer_to_peer_files_supporting_signed
+                                    else Res.string.allow_peer_to_peer_files_supporting
+                                )
+                            )
+                        },
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = allowed,
+                                onCheckedChange = null,
+                                enabled = uiState.canGovern,
+                            )
+                        },
+                    )
+                }
+
                 if (!isMarmot) {
                     SectionDivider()
                     DetailNavRow(
@@ -1457,7 +1645,7 @@ private fun LazyListScope.hubSections(
                     )
                 }
 
-                if (ExperimentalFeatures.hermesProfiles && isMarmot && LocalCanSign.current) {
+                if (isMarmot && LocalCanSign.current) {
                     SectionDivider()
                     val prefillUsers = uiState.localChatRoom.localParticipants
                         .map { it.participant.participantPublicKey }
@@ -1483,6 +1671,15 @@ private fun LazyListScope.hubSections(
                                 )
                             )
                         },
+                    )
+                }
+
+                if (uiState.multiDeviceStatus !is MultiDeviceRoomStatus.NotApplicable) {
+                    SectionDivider()
+                    MultiDeviceSupportRow(
+                        status = uiState.multiDeviceStatus,
+                        canAct = canEnableMultiDevice,
+                        onEnableClicked = onEnableMultiDevice,
                     )
                 }
 
@@ -1709,6 +1906,59 @@ private fun DangerConfirmationDialog(
     )
 }
 
+/**
+ * The notes room's details: its disappearing setting and the one fact worth knowing about where
+ * notes live (docs/notes-to-self.md, D5 and D7). Every group action is absent rather than disabled,
+ * because none of them has a meaning in a room of one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotesToSelfDetail(
+    localChatRoom: LocalChatRoom,
+    onOpenDisappearing: () -> Unit,
+    onNavigateBack: () -> Unit,
+) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
+        topBar = {
+            TopAppBar(
+                title = { localChatRoom.RenderChatRoomTitleText() },
+                navigationIcon = { NavigateBackButton(onNavigateBack) },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .readableContent()
+                .padding(vertical = MaterialTheme.spacing.sectionGap),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+        ) {
+            DetailSectionCard {
+                DetailNavRow(
+                    icon = Icons.Default.HourglassBottom,
+                    headline = stringResource(Res.string.disappearing_messages),
+                    supporting = stringResource(Res.string.disappearing_messages_room_supporting),
+                    onClick = onOpenDisappearing,
+                )
+                SectionDivider()
+                DetailNavRow(
+                    icon = Icons.Default.Lock,
+                    headline = stringResource(Res.string.notes_to_self_storage),
+                    supporting = stringResource(Res.string.notes_to_self_storage_supporting),
+                    onClick = null,
+                )
+            }
+            Text(
+                text = stringResource(Res.string.notes_to_self_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.spacing.compactPadding),
+            )
+        }
+    }
+}
+
 @Composable
 private fun DetailSectionHeader(
     title: String,
@@ -1810,6 +2060,61 @@ private fun DetailDangerRow(
         },
         headlineContent = {
             Text(text = headline)
+        },
+    )
+}
+
+@Composable
+private fun MultiDeviceSupportRow(
+    status: MultiDeviceRoomStatus,
+    canAct: Boolean,
+    onEnableClicked: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
+) {
+    val eligible = status as? MultiDeviceRoomStatus.EligibleForAdmin
+    val clickable = eligible != null && canAct
+    val supporting = when (status) {
+        MultiDeviceRoomStatus.NotApplicable -> null
+        MultiDeviceRoomStatus.Active -> stringResource(Res.string.multi_device_support_active)
+        MultiDeviceRoomStatus.LegacyUnsynchronized -> stringResource(Res.string.multi_device_support_legacy)
+        is MultiDeviceRoomStatus.EligibleForAdmin -> if (status.governed) {
+            stringResource(Res.string.multi_device_support_eligible_governed)
+        } else {
+            stringResource(Res.string.multi_device_support_eligible)
+        }
+        is MultiDeviceRoomStatus.Unavailable -> when (status.reason) {
+            MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN ->
+                stringResource(Res.string.multi_device_support_not_admin)
+            MultiDeviceRoomStatus.Unavailable.Reason.MEMBERS_NOT_READY ->
+                stringResource(Res.string.multi_device_support_members_not_ready)
+            MultiDeviceRoomStatus.Unavailable.Reason.DEVICE_LIMIT_EXCEEDED ->
+                stringResource(Res.string.multi_device_support_device_limit)
+        }
+    }
+
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .testTag(UiTestTags.CHAT_ROOM_MULTI_DEVICE_ROW)
+            .let { base ->
+                if (clickable && eligible != null) {
+                    base.minimumInteractiveComponentSize().clickable { onEnableClicked(eligible) }
+                } else {
+                    base
+                }
+            },
+        leadingContent = {
+            Icon(Icons.Default.Devices, contentDescription = Decorative)
+        },
+        trailingContent = if (clickable) {
+            { Icon(Icons.Default.ChevronRight, contentDescription = Decorative) }
+        } else {
+            null
+        },
+        headlineContent = {
+            Text(stringResource(Res.string.multi_device_support))
+        },
+        supportingContent = supporting?.let { text ->
+            { Text(text) }
         },
     )
 }

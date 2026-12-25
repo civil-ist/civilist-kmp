@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.dao.DeliveryReceiptSendCancelledException
+import mobi.giza.compose.database.dao.LinkPreviewAlreadySentException
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.UnsignedNostrEvent
@@ -220,26 +221,23 @@ class DatabaseMarmotRepository(
         logger.d("mlsGroup: $mlsGroup")
 
         // Pre-wrap in-group 1-to-1 DMs OUTSIDE the Room @Transaction so a NIP-46 remote
-        // signer call never holds a SQLite write lock across network/approval waits.
-        val preWrappedDirectMessage = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
-            MarmotDirectMessage.wrap(
-                signer = signer,
-                recipientPublicKey = recipient,
-                kind = marmotInnerEvent.kind,
-                createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                tags = marmotInnerEvent.tags,
-                content = marmotInnerEvent.content,
-            )
-        }
-
+        // signer call never holds a SQLite write lock across network/approval waits, and retry
+        // once if a concurrent opt-out stripped a queued link preview before TX entry.
         try {
-            database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
-                localChatRoom = localChatRoom,
-                mlsGroup = mlsGroup,
+            database.marmotOutboundDao().sendWithLinkPreviewRetry(
                 marmotInnerEvent = marmotInnerEvent,
-                senderPublicKey = signer.pubKey,
-                preWrappedDirectMessage = preWrappedDirectMessage,
-            )
+                signer = signer,
+            ) { candidate, preWrappedDirectMessage ->
+                database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+                    localChatRoom = localChatRoom,
+                    mlsGroup = mlsGroup,
+                    marmotInnerEvent = candidate,
+                    senderPublicKey = signer.pubKey,
+                    preWrappedDirectMessage = preWrappedDirectMessage,
+                )
+            }
+        } catch (_: LinkPreviewAlreadySentException) {
+            return
         } catch (_: DeliveryReceiptSendCancelledException) {
             // The transaction rolled back before creating the outbound event. Remove any stale row
             // left by an old queue emission; a concurrent opt-out may already have deleted it.

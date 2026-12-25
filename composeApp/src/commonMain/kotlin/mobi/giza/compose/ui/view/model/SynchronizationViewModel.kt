@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import mobi.giza.compose.database.LinkPreviewRevokedException
 import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
@@ -74,7 +75,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.nostr.SignInSync
 import kotlinx.coroutines.sync.withPermit
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.managers.ConfederationPublisher
 import mobi.giza.compose.managers.GroupInboxPublisher
 import mobi.giza.compose.repository.GroupInboxRepository
@@ -139,6 +139,9 @@ class SynchronizationViewModel(
     private val groupInboxPublisher = groupInboxRepository?.let {
         GroupInboxPublisher(repository = it, transport = relaysSocketManager)
     }
+
+    internal var beforeLinkPreviewRegisterForTest: (suspend (Long) -> Unit)? = null
+    internal var afterBroadcastWorkerExitForTest: ((Long) -> Unit)? = null
 
     companion object {
         private const val TAG = "SynchronizationViewModel"
@@ -376,7 +379,7 @@ class SynchronizationViewModel(
                             launch(Dispatchers.IO) { liveSubscriptionManager.observe(keyPair) }
                             // Confederation events this device signed for, owed to relays
                             // until one takes them. docs/confederation.md, D9.
-                            confederationPublisher?.takeIf { ExperimentalFeatures.confederation }?.let { publisher ->
+                            confederationPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -387,7 +390,7 @@ class SynchronizationViewModel(
                             }
                             // What the group's direct messages owe relays.
                             // docs/group-threshold-ecdh.md, D8 and D10.
-                            groupDmPublisher?.takeIf { ExperimentalFeatures.groupDirectMessages }?.let { publisher ->
+                            groupDmPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -398,7 +401,7 @@ class SynchronizationViewModel(
                             }
                             // The group inbox's announcements and replies this device
                             // owes relays. docs/group-inbox.md, D7 and D10.
-                            groupInboxPublisher?.takeIf { ExperimentalFeatures.groupInbox }?.let { publisher ->
+                            groupInboxPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -1213,7 +1216,8 @@ class SynchronizationViewModel(
         // so a publish that neither completes nor throws would strand them there.
         // `.catch` only sees errors from the flow, not from the suspend call that
         // builds it, hence the outer try/catch and the outer timeout.
-        var registeredPublishJob: Job? = null
+        var registeredDeliveryReceiptJob: Job? = null
+        var registeredLinkPreviewJob: Job? = null
         try {
             val request = localBroadcastNostrEventRequest.broadcastNostrEventRequest
             val publishJob = currentCoroutineContext().job
@@ -1227,14 +1231,33 @@ class SynchronizationViewModel(
                 )
                 return
             }
-            registeredPublishJob = publishJob
+            registeredDeliveryReceiptJob = publishJob
+            beforeLinkPreviewRegisterForTest?.invoke(request.id)
+            if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob, requestId = request.id)) {
+                // A preview-bearing envelope sealed/encrypted before opt-out must not publish on reconnect.
+                nostrRepository.markLinkPreviewBroadcastRevoked(request.nostrEventId)
+                nostrRepository.broadcastProcessed(
+                    request,
+                    BroadcastStatus.REJECTED,
+                    reason = "Link previews disabled",
+                )
+                return
+            }
+            registeredLinkPreviewJob = publishJob
             withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
                 // Broadcast to the intended relay...
                 relaysSocketManager.publishEvent(
                     localBroadcastNostrEventRequest.nostrEvent,
                     setOf(
                         localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL.toRelayDTO()
-                    )
+                    ),
+                    wrapSocketSend = { doSend ->
+                        nostrRepository.guardLinkPreviewSocketSend(
+                            localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                            requestId = localBroadcastNostrEventRequest.broadcastNostrEventRequest.id,
+                            send = doSend,
+                        )
+                    },
                 ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds)
                     // We publish to exactly ONE relay per request, so exactly one result
                     // is expected. `take(1)` completes the collection on that result —
@@ -1256,7 +1279,19 @@ class SynchronizationViewModel(
                         // there was an error: a refusal it will keep giving is
                         // "rejected" and is not retried, a `duplicate:` is the
                         // event being there already. See BroadcastStatus.
-                        val status = BroadcastStatus.of(nostrPublishResult.error)
+                        val status = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            BroadcastStatus.REJECTED
+                        } else {
+                            BroadcastStatus.of(nostrPublishResult.error)
+                        }
+                        val reason = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            nostrRepository.markLinkPreviewBroadcastRevoked(
+                                localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId
+                            )
+                            "Link previews disabled"
+                        } else {
+                            nostrPublishResult.error?.message
+                        }
                         if (nostrPublishResult.error != null) {
                             logger.e("Error publishing note ($status): $nostrPublishResult")
                         } else {
@@ -1265,7 +1300,7 @@ class SynchronizationViewModel(
                         nostrRepository.broadcastProcessed(
                             localBroadcastNostrEventRequest.broadcastNostrEventRequest,
                             status,
-                            reason = nostrPublishResult.error?.message,
+                            reason = reason,
                         )
                         if (status == BroadcastStatus.PUBLISHED || status == BroadcastStatus.REJECTED) {
                             failedBroadcastRetryMutex.withLock {
@@ -1309,13 +1344,20 @@ class SynchronizationViewModel(
                 "failed"
             )
         } finally {
-            registeredPublishJob?.let { job ->
-                withContext(NonCancellable) {
+            withContext(NonCancellable) {
+                registeredLinkPreviewJob?.let { job ->
+                    nostrRepository.unregisterLinkPreviewPublish(
+                        localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                        job,
+                    )
+                }
+                registeredDeliveryReceiptJob?.let { job ->
                     nostrRepository.unregisterDeliveryReceiptPublish(
                         localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
                         job,
                     )
                 }
+                afterBroadcastWorkerExitForTest?.invoke(localBroadcastNostrEventRequest.broadcastNostrEventRequest.id)
             }
         }
     }
