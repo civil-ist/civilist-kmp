@@ -3773,6 +3773,7 @@ class DeviceGroupHistorySyncJvmTest {
         val decodedMerged = requireNotNull(OwnSenderRatchet.decodeTlsOrNull(healedMergedSidecar))
         assertEquals(higherHandshakeRatchet.handshakeGeneration, decodedMerged.handshakeGeneration)
         assertEquals(appAdvancedRatchet.applicationGeneration, decodedMerged.applicationGeneration)
+        val mergedLiveState = requireNotNull(a.manager.groupManager.getGroup(trustedId)).saveState().encodeTls()
 
         // 3) Incompatible durable senderRatchet sidecar (wrong epoch or wrong tree binder):
         //    restoreTrustedDeviceGroupLocked MUST reject READY, evict the mismatched live group, and return RETRY_FAILED.
@@ -3790,6 +3791,32 @@ class DeviceGroupHistorySyncJvmTest {
             a.engine.restoreTrustedDeviceGroupLocked(trustedId)
         }
         assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, badBinderReload)
+        assertNull(a.manager.groupManager.getGroup(trustedId))
+
+        // 3b) Per-chain equal-generation secret conflict MUST reject independently even when the other chain is stale:
+        stateDao.upsert(requireNotNull(stateDao.get(a.owner, normalizedId)).copy(state = mergedLiveState, senderRatchet = healedMergedSidecar))
+        val badAppSecret = decodedMerged.applicationSecret.copyOf().also { it[0] = (it[0].toInt() xor 0x33).toByte() }
+        val staleHandshakeWrongApp = decodedMerged.copy(
+            handshakeGeneration = (decodedMerged.handshakeGeneration - 1).coerceAtLeast(0),
+            applicationSecret = badAppSecret,
+        ).encodeTls()
+        stateDao.updateSenderRatchet(a.owner, normalizedId, staleHandshakeWrongApp)
+        val wrongAppReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, wrongAppReload)
+        assertNull(a.manager.groupManager.getGroup(trustedId))
+
+        val badHandshakeSecret = decodedMerged.handshakeSecret.copyOf().also { it[0] = (it[0].toInt() xor 0x77).toByte() }
+        val staleAppWrongHandshake = decodedMerged.copy(
+            handshakeSecret = badHandshakeSecret,
+            applicationGeneration = (decodedMerged.applicationGeneration - 1).coerceAtLeast(0),
+        ).encodeTls()
+        stateDao.updateSenderRatchet(a.owner, normalizedId, staleAppWrongHandshake)
+        val wrongHandshakeReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, wrongHandshakeReload)
         assertNull(a.manager.groupManager.getGroup(trustedId))
 
         a.closeDb()

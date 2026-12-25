@@ -1367,29 +1367,27 @@ class MarmotEngine(
 
         fun buildExpectedSnapshot(state: MlsGroupState, sidecarBytes: ByteArray?): Pair<ByteArray, ByteArray?>? {
             val expectedGroup = MlsGroup.restore(state, MarmotGroupPolicy)
-            val decodedSidecar = if (sidecarBytes != null) {
+            val baseRatchet = expectedGroup.exportOwnSenderRatchet()
+            if (sidecarBytes != null) {
                 val sidecar = OwnSenderRatchet.decodeTlsOrNull(sidecarBytes) ?: return null
                 if (!sidecarBindingMatchesState(state, sidecar)) return null
+                if (baseRatchet != null) {
+                    if (
+                        sidecar.handshakeGeneration == baseRatchet.handshakeGeneration &&
+                        !sidecar.handshakeSecret.contentEquals(baseRatchet.handshakeSecret)
+                    ) {
+                        return null
+                    }
+                    if (
+                        sidecar.applicationGeneration == baseRatchet.applicationGeneration &&
+                        !sidecar.applicationSecret.contentEquals(baseRatchet.applicationSecret)
+                    ) {
+                        return null
+                    }
+                }
                 expectedGroup.restoreOwnSenderRatchet(sidecar)
-                sidecar
-            } else {
-                null
             }
-            val expectedStateBytes = expectedGroup.saveState().encodeTls()
-            val expectedRatchet = expectedGroup.exportOwnSenderRatchet()
-            val expectedRatchetBytes = expectedRatchet?.encodeTls()
-            if (
-                decodedSidecar != null &&
-                expectedRatchet != null &&
-                sidecarBytes != null &&
-                expectedRatchetBytes != null &&
-                decodedSidecar.handshakeGeneration == expectedRatchet.handshakeGeneration &&
-                decodedSidecar.applicationGeneration == expectedRatchet.applicationGeneration &&
-                !sidecarBytes.contentEquals(expectedRatchetBytes)
-            ) {
-                return null
-            }
-            return expectedStateBytes to expectedRatchetBytes
+            return expectedGroup.saveState().encodeTls() to expectedGroup.exportOwnSenderRatchet()?.encodeTls()
         }
 
         suspend fun matchesExactSnapshot(
