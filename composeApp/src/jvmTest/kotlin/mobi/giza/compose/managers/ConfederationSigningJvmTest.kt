@@ -52,6 +52,7 @@ import mobi.giza.compose.nostr.confederation.ConfederationChangeState
 import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -85,16 +86,10 @@ class ConfederationSigningJvmTest {
     @BeforeTest
     fun formed() = runBlocking {
         // Part B, across the devices: every admin holding every statement, and every one of them joining.
-        network.setUp()
+        network.restoreFormed(formedSnapshot)
         network.devices.values.forEach { devices[it.person] = Device(it) }
         proposer = devices.getValue(npub(secret(11)))
-        network.joinAll()
-        network.pumpGroups()
-        confederation = assertNotNull(proposer.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId))
-
-        // No room of the confederation's anywhere: each group's own room on its members' devices, and
-        // its inbox key on its admins' (docs/confederation-room-removal.md, Phase 4).
-        network.withGroupRooms()
+        confederation = formedSnapshot.confederations.getValue(proposer.person)
     }
 
     @AfterTest
@@ -121,7 +116,7 @@ class ConfederationSigningJvmTest {
      * carrying at [at], and every wrap owed to an inbox to every device. [hold] keeps back an envelope
      * or a wrap carrying any event it names; [away] devices neither send nor receive.
      */
-    private fun pump(at: Instant? = null, away: Set<Device> = emptySet(), hold: (Event) -> Boolean = { false }) = runBlocking {
+    private fun pump(at: Instant? = null, away: Set<Device> = emptySet(), hold: ((Event) -> Boolean)? = null) = runBlocking {
         network.pumpGroups(at, away.map { it.ceremonyDevice }.toSet(), hold)
     }
 
@@ -708,7 +703,7 @@ class ConfederationSigningJvmTest {
         ConfederationSigningManager.lockedForTest = {
             if (currentCoroutineContext()[CoroutineName]?.name == INBOX_WAY) {
                 inboxHasLock.complete(Unit)
-                withTimeoutOrNull(2.seconds) { roomHasWriter.await() }
+                withTimeoutOrNull(500.milliseconds) { roomHasWriter.await() }
             }
         }
 
@@ -1215,5 +1210,22 @@ class ConfederationSigningJvmTest {
 
     private companion object {
         const val INBOX_WAY = "inbox-way"
+
+        val formedSnapshot: ConfederationPeople.FormedSnapshot by lazy {
+            runBlocking {
+                val seed = ConfederationPeople(
+                    listOf(listOf(11, 12, 13), listOf(21, 22, 23), listOf(31, 32, 33)),
+                    tag = 0x71,
+                )
+                try {
+                    seed.setUp()
+                    seed.joinAll()
+                    seed.pumpGroups()
+                    seed.captureFormedSnapshot()
+                } finally {
+                    seed.close()
+                }
+            }
+        }
     }
 }
