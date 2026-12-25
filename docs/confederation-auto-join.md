@@ -55,8 +55,8 @@ other device follows it.
 ## When it runs
 
 `ConfederationRitualManager.observeAndJoin`, launched by `ChatRepository.followThroughCeremonies`
-next to the confederation's other drivers, behind both `ExperimentalFeatures.confederation` and
-`ExperimentalFeatures.groupInbox` (D13). It runs a pass when a statement is filed, when a ceremony
+next to the confederation's other drivers (originally behind `ExperimentalFeatures.confederation` and
+`ExperimentalFeatures.groupInbox`, both retired in PR #155 so they are now always on). It runs a pass when a statement is filed, when a ceremony
 message is heard, when a ceremony ends, and once a minute. The minute pass catches a device that
 becomes able to join, for example when its inbox key is announced.
 

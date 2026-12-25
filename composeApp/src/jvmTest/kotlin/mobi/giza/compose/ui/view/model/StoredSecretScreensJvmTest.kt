@@ -23,7 +23,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
@@ -56,7 +55,6 @@ class StoredSecretScreensJvmTest {
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        ExperimentalFeatures.storedSecretsOverride = true
         StoredSecretRecoveryManager.beforeRevealCommitForTest = null
     }
 
@@ -65,7 +63,6 @@ class StoredSecretScreensJvmTest {
         Dispatchers.resetMain()
         StoredSecretRecoveryManager.beforeRevealCommitForTest = null
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private fun chatRepository(room: LocalChatRoom) = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
@@ -323,7 +320,6 @@ class StoredSecretScreensJvmTest {
 
     @Test
     fun `two stored nsecs with the same label are distinguished by pubkey on direct signing and list routes`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val treasury1 = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
         network.pump()

@@ -97,7 +97,7 @@ class ConfederationCeremonyJvmTest {
     }
 
     /** The groups' rooms, the admins' turns at carrying at [at], and the inboxes, until nothing moves. */
-    private fun pump(at: Instant? = null, hold: (Event) -> Boolean = { false }, noCarry: Set<ConfederationPeople.Device> = emptySet()) =
+    private fun pump(at: Instant? = null, hold: ((Event) -> Boolean)? = null, noCarry: Set<ConfederationPeople.Device> = emptySet()) =
         runBlocking { network.pumpGroups(at = at, hold = hold, noCarry = noCarry) }
 
     private fun joinAll(except: Set<HexKey> = emptySet()) = runBlocking { network.joinAll(except) }
@@ -722,7 +722,7 @@ class ConfederationCeremonyJvmTest {
     /** Phase 1 pinned the opposite: one envelope a group, whatever its bytes. */
     @Test
     fun `the bridge fills envelopes to the byte budget, and a large round goes in several`() {
-        val confederation = formed()
+        val confederation = formedFromSnapshot()
         runBlocking {
             val admin = network.device(11)
             val events = (0 until 40).map { n ->
@@ -804,7 +804,8 @@ class ConfederationCeremonyJvmTest {
 
     @Test
     fun `a group's dealings round larger than an envelope is split, and the key forms`() {
-        setUp((1..3).map { g -> (1..10).map { 10 * g + it } })
+        setUp(listOf((10..20).toList(), listOf(21, 22, 23), listOf(31, 32, 33)))
+        assertEquals(17, devices.size)
         joinAll()
         pump()
         ceremonies().values.forEach { assertEquals(ConfederationCeremonyStage.COMPLETE, it?.stage, it?.failureReason) }
@@ -813,6 +814,11 @@ class ConfederationCeremonyJvmTest {
             val first = carriers(0)[0]
             val wraps = first.db.groupInboxDao().getPublicationsForRoom(groups[0])
             assertTrue(wraps.size > 4 * groups.size, "${wraps.size} wraps for Agora's four rounds")
+            val dealingsWrapsToSelf = wraps
+                .map { Event.fromJson(it.eventJson) }
+                .filter { it.tags.any { t -> t[0] == "p" && t[1] == groups[0] } }
+                .count { wrap -> network.carriedIn(wrap).any { it.kind == ConfederationRitualEvents.DEALINGS } }
+            assertTrue(dealingsWrapsToSelf > 1, "Agora's dealings round should split across multiple envelopes: $dealingsWrapsToSelf")
             wraps.forEach { assertTrue(it.eventJson.length <= 65_536, "every wrap under 64 KiB: ${it.eventJson.length}") }
         }
     }
@@ -877,6 +883,12 @@ class ConfederationCeremonyJvmTest {
         return runBlocking { assertNotNull(network.device(11).db.confederationCeremonyDao().getConfederationForProposal(network.proposalId)) }
     }
 
+    private fun formedFromSnapshot(): mobi.giza.compose.database.model.Confederation = runBlocking {
+        people = ConfederationPeople(DEFAULT_ADMINS)
+        network.restoreFormed(formedSnapshot)
+        formedSnapshot.confederations.getValue(network.device(11).person)
+    }
+
     /** Every member's key package on [device], as it would have synced them. */
     private fun keyPackagesOn(device: ConfederationPeople.Device) = runBlocking {
         devices.values.filter { it !== device }.forEach { peer ->
@@ -904,7 +916,7 @@ class ConfederationCeremonyJvmTest {
 
     @Test
     fun `nothing makes a group under a confederation's id, and its id is known as a confederation's`() {
-        val confederation = formed()
+        val confederation = formedFromSnapshot()
         val host = devices.values.first()
         keyPackagesOn(host)
         val outcome = runBlocking {
@@ -1100,5 +1112,23 @@ class ConfederationCeremonyJvmTest {
         assertNull(runBlocking { target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
         assertTrue(runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).none { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE } })
         assertEquals(1, runBlocking { target.db.confederationCeremonyDao().getCeremonyHeardForSession(failed.id).count { it.kind == ConfederationRitualEvents.FAILURE } })
+    }
+
+    private companion object {
+        val DEFAULT_ADMINS = listOf(listOf(11, 12, 13), listOf(21, 22, 23), listOf(31, 32, 33))
+
+        val formedSnapshot: ConfederationPeople.FormedSnapshot by lazy {
+            runBlocking {
+                val seed = ConfederationPeople(DEFAULT_ADMINS)
+                try {
+                    seed.setUp()
+                    seed.joinAll()
+                    seed.pumpGroups()
+                    seed.captureFormedSnapshot()
+                } finally {
+                    seed.close()
+                }
+            }
+        }
     }
 }

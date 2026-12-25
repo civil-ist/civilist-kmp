@@ -54,6 +54,8 @@ val running = refreshes.any { it.stage != COMPLETE && it.stage != FAILED }
 canRotate = ExperimentalFeatures.shareRefresh && shares.secretShare != null && !running
 ```
 
+*(Historical snippet from before PR #155 retired `ExperimentalFeatures`; share refresh is now always on in all builds.)*
+
 So the button comes back once the refresh is `COMPLETE`, while the key-state
 proposal for `g+1` is still collecting signatures. `ShareRefreshManager.proposeRefresh`
 has no further check either. Its `running(...)` guard (`ShareRefreshManager.kt:207`)

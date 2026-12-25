@@ -314,6 +314,30 @@ abstract class ChatMessageDao {
             }
         )
     }
+
+    @Query("UPDATE ChatMessage SET giftWrapPayloadId = :newId WHERE giftWrapPayloadId = :oldId")
+    abstract suspend fun rekeyGiftWrapPayloadId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatMessage SET marmotInnerEventId = :newId WHERE marmotInnerEventId = :oldId")
+    abstract suspend fun rekeyMarmotInnerEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatMessage SET replyToEventId = :newId WHERE LOWER(replyToEventId) = LOWER(:oldId)")
+    abstract suspend fun rekeyReplyToEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatMessage SET threadRootEventId = :newId WHERE LOWER(threadRootEventId) = LOWER(:oldId)")
+    abstract suspend fun rekeyThreadRootEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatLinkPreview SET id = :newId, giftWrapPayloadId = :newId WHERE giftWrapPayloadId = :oldId")
+    abstract suspend fun rekeyLinkPreviewGiftWrapPayloadId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatLinkPreview SET id = :newId, marmotInnerEventId = :newId WHERE marmotInnerEventId = :oldId")
+    abstract suspend fun rekeyLinkPreviewMarmotInnerEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("DELETE FROM ChatLinkPreview WHERE giftWrapPayloadId = :payloadId")
+    abstract suspend fun deleteLinkPreviewByGiftWrapPayloadId(payloadId: HexKey): Int
+
+    @Query("DELETE FROM ChatLinkPreview WHERE marmotInnerEventId = :innerEventId")
+    abstract suspend fun deleteLinkPreviewByMarmotInnerEventId(innerEventId: HexKey): Int
 }
 
 /** The columns of a stored rumor a link preview is read from. */

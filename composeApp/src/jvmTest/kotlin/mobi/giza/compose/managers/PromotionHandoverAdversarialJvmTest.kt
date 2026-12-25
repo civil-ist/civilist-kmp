@@ -18,7 +18,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
@@ -54,7 +53,6 @@ class PromotionHandoverAdversarialJvmTest {
 
     @BeforeTest
     fun setUp() = runBlocking {
-        ExperimentalFeatures.shareRefreshOverride = true
         room = GroupFixtures.signingRoom(db, material, members = listOf(admin, me), holdsShare = false)
         db.dkgSessionDao().upsert(
             DkgSession(
@@ -98,7 +96,6 @@ class PromotionHandoverAdversarialJvmTest {
 
     @AfterTest
     fun tearDown() {
-        ExperimentalFeatures.shareRefreshOverride = null
         db.close()
     }
 

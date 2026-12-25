@@ -24,8 +24,7 @@ data class RoomAdmins(
     companion object {
         /**
          * Stands in for the live group in tests whose rooms have no MLS state --
-         * the share rituals between in-memory devices -- as
-         * `ExperimentalFeatures.shareRefreshOverride` stands in for the build.
+         * the share rituals between in-memory devices.
          */
         var override: (suspend (chatRoomId: String) -> RoomAdmins?)? = null
 

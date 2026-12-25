@@ -52,6 +52,26 @@ interface ChatRepository {
     /** Mutes or unmutes [chatRoomId]: [mobi.giza.compose.database.model.ChatRoom.NOTIFICATIONS_ALL] or `…_MUTED`. */
     suspend fun setChatRoomNotifications(chatRoomId: String, notifications: String) {}
 
+    /** The files attached to [chatRoomId]'s messages, as they are sent, arrive and are fetched (docs/p2p-media-webtorrent.md, Phase 8). */
+    fun observeChatAttachments(chatRoomId: String): kotlinx.coroutines.flow.Flow<List<mobi.giza.compose.database.model.ChatAttachment>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /**
+     * The Blossom server this person's files in [chatRoomId] are copied to, or null for peer to
+     * peer only (docs/p2p-media-webtorrent.md, D8). Their own choice, kept on this device.
+     */
+    suspend fun setChatRoomBlossomServer(chatRoomId: String, serverUrl: String?) {}
+
+    /**
+     * The servers [publicKey]'s own kind-10063 list names (BUD-03), from the newest list whose
+     * signature checks, for the picker to suggest (D8). Follows the list as it arrives.
+     */
+    fun observeBlossomServersOf(publicKey: HexKey): kotlinx.coroutines.flow.Flow<List<String>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** Asks the relays for [publicKey]'s kind-10063 list, which [observeBlossomServersOf] then shows. */
+    suspend fun requestBlossomServerList(publicKey: HexKey) {}
+
     suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom>
 
     suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom?
@@ -160,6 +180,16 @@ interface ChatRepository {
      * queued; zero when there was nothing to send again. A fake repository has nothing to send.
      */
     suspend fun sendAgain(chatMessageId: Long): Int = 0
+
+    /**
+     * Deletes [chatMessage], a note in the notes room [localChatRoom], from this device and -- by a
+     * kind 5 to the author -- from every other device of the user's (docs/notes-to-self.md, D8).
+     * Returns false when there was nothing to delete. A fake repository deletes nothing.
+     */
+    suspend fun deleteNoteToSelf(
+        localChatRoom: mobi.giza.compose.database.model.intermdiate.LocalChatRoom,
+        chatMessage: mobi.giza.compose.database.model.ChatMessage,
+    ): Boolean = false
 
     /**
      * The group's inbox as its row on the group's screen shows it, or null where this device
@@ -448,6 +478,24 @@ interface ChatRepository {
         threadRootEventId = threadRootEventId,
     )
 
+    /**
+     * Queues a message carrying files, with [extraTags] (the attachments' `imeta` tags, or a
+     * kind-15 file message's tags) among its tags, and returns its event id
+     * (docs/p2p-media-webtorrent.md, Phase 5). [attachments] are recorded against that id in the
+     * same transaction, so the message is never queued without them: the epoch an attachment was
+     * encrypted under is what its message is held to. Unsupported by default.
+     */
+    suspend fun sendAttachmentMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        extraTags: Array<Array<String>>,
+        attachments: List<mobi.giza.compose.database.model.ChatAttachment> = emptyList(),
+        replyToEventId: HexKey? = null,
+        replyToMessageId: Long? = null,
+        threadRootEventId: HexKey? = null,
+    ): HexKey = throw UnsupportedOperationException("this repository cannot send attachments")
+
     /** As above, with the link preview made while it was written. docs/link-previews.md, Phase 5. */
     suspend fun sendChatMessage(
         text: String,
@@ -649,6 +697,13 @@ interface ChatRepository {
 
     /** Asks the group to bring this device's stale id back. Null on success, or why not. */
     suspend fun askToBeRepaired(localChatRoom: LocalChatRoom): String?
+
+    /**
+     * Turns "Allow peer-to-peer files" on or off, as an admin: a commit, proposed for the
+     * group's signature in a governed room. Unsupported by default.
+     */
+    suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean): Unit =
+        throw UnsupportedOperationException("This repository cannot change a group's media policy")
 
     /**
      * Disbands a current-profile room this device administers. Absorbing: once the

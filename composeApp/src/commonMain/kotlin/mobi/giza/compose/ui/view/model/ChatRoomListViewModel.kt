@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import mobi.giza.compose.database.model.NegentropySynchronizeRequest
 import mobi.giza.compose.database.model.types.SynchronizationFilter
 import mobi.giza.compose.extensions.toChatListTimestampString
+import mobi.giza.compose.nostr.NotesToSelf
 import mobi.giza.compose.nostr.Nip17Filters
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.repository.ChatRepository
@@ -39,6 +40,7 @@ import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.ui.view.state.ChatRoomListUIState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
@@ -69,7 +71,23 @@ class ChatRoomListViewModel(
         if (initiated) return
         initiated = true
         logger.d("init")
+        ensureNotesToSelf()
         observeChatRoomFeed()
+    }
+
+    /**
+     * Stands up this profile's notes room, so the list always has it to pin (docs/notes-to-self.md,
+     * D10). Local only: creating a NIP-17 room sends nothing, and it is idempotent, so the room a
+     * second device or an earlier version already made is the one reused.
+     */
+    private fun ensureNotesToSelf() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { chatRepository.createNip17ChatRoom(publicKey, emptyList()) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger.w("Could not stand up the notes room", it)
+                }
+        }
     }
 
     fun observeChatRoomFeed() {
@@ -79,7 +97,7 @@ class ChatRoomListViewModel(
             chatRepository.observeChatRoomListByPublicKey(
                 publicKey
             ).combine(chatRepository.observeUnreadCounts(publicKey)) { chatRooms, unread ->
-                ChatRoomListUIState.Loaded(chatRoomList = chatRooms, unread = unread)
+                ChatRoomListUIState.Loaded(chatRoomList = NotesToSelf.pinnedFirst(chatRooms), unread = unread)
             }.collect { loaded ->
                 logger.d("ChatRoomList: ${loaded.chatRoomList.size} room(s), ${loaded.unread.size} unread")
                 chatRoomListUIState = loaded

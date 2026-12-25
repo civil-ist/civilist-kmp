@@ -42,6 +42,9 @@ import mobi.giza.compose.database.dao.ChatMessageRecipientDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelationDao
 import mobi.giza.compose.database.dao.ChatMessageDao
 import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
+import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.dao.MediaCleanupDao
+import mobi.giza.compose.database.dao.TorrentCleanupDao
 import mobi.giza.compose.database.dao.ChatReactionDao
 import mobi.giza.compose.database.dao.ChatRoomDao
 import mobi.giza.compose.database.dao.ConnectionDao
@@ -109,6 +112,9 @@ import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
+import mobi.giza.compose.database.model.ChatAttachment
+import mobi.giza.compose.database.model.MediaCleanup
+import mobi.giza.compose.database.model.TorrentCleanup
 import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
@@ -202,12 +208,20 @@ import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.database.model.Zap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.migrations.MarmotGroupBareNameMigrationSpec
 
 val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
+
+/** Raised when a preview-bearing broadcast is revoked right before the socket send handoff. */
+internal class LinkPreviewRevokedException(eventId: HexKey) : Exception("Link previews disabled for $eventId")
 
 /** In-flight receipt publishers whose author can still revoke them before the relay handoff. */
 internal class DeliveryReceiptDispatchRegistry {
@@ -244,6 +258,121 @@ internal class DeliveryReceiptDispatchRegistry {
     }
 }
 
+/**
+ * Serializes link-preview opt-out transitions against both publisher registration and the final
+ * socket `sendEVENT` handoff so an opt-out cannot complete while a revoked preview-bearing event
+ * is still able to enter the socket write boundary.
+ *
+ * Lock discipline: [mutex] is NEVER held across DB writes (`persistOptOut`) or socket I/O (`send`).
+ * [settingsTransitionMutex] serializes concurrent enable/disable toggles without blocking publishers.
+ */
+internal class LinkPreviewDispatchRegistry {
+    private data class Dispatch(val sender: HexKey, val job: Job)
+    private data class InFlightHandoff(val job: Job, val done: CompletableDeferred<Unit>)
+
+    private val settingsTransitionMutex = Mutex()
+    private val mutex = Mutex()
+    private val dispatches = mutableMapOf<HexKey, MutableSet<Dispatch>>()
+    private val revokingSenders = mutableMapOf<HexKey, Int>()
+    private val activeHandoffs = mutableMapOf<HexKey, MutableSet<InFlightHandoff>>()
+    internal var onOptOutAwaitingHandoffsForTest: (() -> Unit)? = null
+
+    suspend fun <T> withSettingsTransition(block: suspend () -> T): T =
+        settingsTransitionMutex.withLock { block() }
+
+    suspend fun register(
+        eventId: HexKey,
+        sender: HexKey,
+        job: Job,
+        isEnabled: suspend () -> Boolean,
+    ): Boolean = mutex.withLock {
+        if ((revokingSenders[sender] ?: 0) > 0 || !isEnabled()) return@withLock false
+        dispatches.getOrPut(eventId) { mutableSetOf() }.add(Dispatch(sender, job))
+        true
+    }
+
+    suspend fun unregister(eventId: HexKey, job: Job) {
+        mutex.withLock {
+            dispatches[eventId]?.removeAll { it.job == job }
+            if (dispatches[eventId]?.isEmpty() == true) dispatches.remove(eventId)
+        }
+    }
+
+    suspend fun guardSocketSend(
+        eventId: HexKey,
+        sender: HexKey,
+        job: Job,
+        isEnabled: suspend () -> Boolean,
+        send: suspend () -> Unit,
+    ) {
+        val handoff = InFlightHandoff(job, CompletableDeferred())
+        val allowed = mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if ((revokingSenders[sender] ?: 0) > 0 || !isEnabled()) {
+                false
+            } else {
+                activeHandoffs.getOrPut(sender) { mutableSetOf() }.add(handoff)
+                true
+            }
+        }
+        if (!allowed) {
+            throw LinkPreviewRevokedException(eventId)
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            send()
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    activeHandoffs[sender]?.remove(handoff)
+                    if (activeHandoffs[sender]?.isEmpty() == true) {
+                        activeHandoffs.remove(sender)
+                    }
+                }
+                handoff.done.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun runOptOut(
+        sender: HexKey,
+        persistOptOut: suspend () -> Unit,
+    ) {
+        val jobsToCancel = mutableListOf<Job>()
+        val handoffsToAwait = mutableListOf<CompletableDeferred<Unit>>()
+        mutex.withLock {
+            revokingSenders[sender] = (revokingSenders[sender] ?: 0) + 1
+            val cancelled = dispatches.values.flatMap { rows -> rows.filter { it.sender == sender } }
+            dispatches.values.forEach { rows -> rows.removeAll { it.sender == sender } }
+            dispatches.entries.removeAll { it.value.isEmpty() }
+            cancelled.forEach { jobsToCancel.add(it.job) }
+            activeHandoffs[sender]?.forEach { handoff ->
+                jobsToCancel.add(handoff.job)
+                handoffsToAwait.add(handoff.done)
+            }
+        }
+        try {
+            jobsToCancel.distinct().forEach { it.cancel() }
+            if (handoffsToAwait.isNotEmpty()) {
+                onOptOutAwaitingHandoffsForTest?.invoke()
+            }
+            handoffsToAwait.forEach { it.await() }
+            persistOptOut()
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    val remaining = (revokingSenders[sender] ?: 1) - 1
+                    if (remaining <= 0) {
+                        revokingSenders.remove(sender)
+                    } else {
+                        revokingSenders[sender] = remaining
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Database(
     entities = [
         BroadcastNostrEventReceipt::class,
@@ -256,6 +385,9 @@ internal class DeliveryReceiptDispatchRegistry {
         ChatMessageBroadcastNostrEventReceiptRelation::class,
         ChatMessageRecipient::class,
         ChatMessageNostrEventRelation::class,
+        ChatAttachment::class,
+        MediaCleanup::class,
+        TorrentCleanup::class,
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
@@ -346,7 +478,7 @@ internal class DeliveryReceiptDispatchRegistry {
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 70,
+    version = 72,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -725,6 +857,11 @@ internal class DeliveryReceiptDispatchRegistry {
         // v70 adds `ChatPreferences`: whether an identity generates link previews, and whether it
         // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
         AutoMigration(from = 69, to = 70),
+        // v71 adds `ChatAttachment`, the files attached to chat messages, and the nullable
+        // `ChatRoom.blossomServerUrl`, null for every room already here, which reads as "peer to
+        // peer only" (docs/p2p-media-webtorrent.md, Phase 2).
+        AutoMigration(from = 70, to = 71),
+        // v72 is MIGRATION_71_72, manual: see there for why.
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -743,6 +880,7 @@ abstract class GizaDatabase: RoomDatabase() {
     private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference(MarmotEngineSlot())
     private val retiredDrainMutex = Mutex()
     internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
+    internal val linkPreviewDispatchRegistry = LinkPreviewDispatchRegistry()
     internal var beforeWipeFinalizeForTest: (suspend () -> Unit)? = null
 
     internal val deviceGroupOwner: String?
@@ -1158,6 +1296,11 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun quotedRelationDao(): QuotedRelationDao
 
     abstract fun reactionDao(): ReactionDao
+
+    abstract fun chatAttachmentDao(): ChatAttachmentDao
+
+    abstract fun mediaCleanupDao(): MediaCleanupDao
+    abstract fun torrentCleanupDao(): TorrentCleanupDao
 
     abstract fun chatReactionDao(): ChatReactionDao
 

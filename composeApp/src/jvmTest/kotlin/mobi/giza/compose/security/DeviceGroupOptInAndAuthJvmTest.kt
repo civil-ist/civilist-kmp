@@ -15,7 +15,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.IdentityKind
 import mobi.giza.compose.identity.remote.RemoteSignerConfig
@@ -57,20 +56,7 @@ class DeviceGroupOptInAndAuthJvmTest {
     }
 
     @Test
-    fun gateStaysOffInReleaseOverrideAndExcludesExternalAndReadOnlyIdentities() {
-        val previous = ExperimentalFeatures.deviceGroupsOverride
-        try {
-            ExperimentalFeatures.deviceGroupsOverride = false
-            assertFalse(ExperimentalFeatures.deviceGroups)
-            assertFalse(ExperimentalFeatures.deviceGroupsDogfoodUi)
-
-            ExperimentalFeatures.deviceGroupsOverride = true
-            assertTrue(ExperimentalFeatures.deviceGroups)
-            assertTrue(ExperimentalFeatures.deviceGroupsDogfoodUi)
-        } finally {
-            ExperimentalFeatures.deviceGroupsOverride = previous
-        }
-
+    fun deviceGroupsExcludeExternalAndReadOnlyIdentities() {
         fun prefs(name: String) = PreferenceDataStoreFactory.createWithPath {
             tempFolder.newFolder().resolve("$name.preferences_pb").path.toPath()
         }

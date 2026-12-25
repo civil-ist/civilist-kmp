@@ -81,7 +81,7 @@ Where the build chose differently from the plan:
 | Phase 10b: the newcomer's device | seeded in the test with the key's public record, as the member chronicle would hand it over; that hand-over is not built for share generations yet |
 | Phase 11: a Shares section on the key's screen, a refresh screen, a repair screen | one Shares section on the room detail screen, carrying all of it: the generation, each member's standing, every approval this device owes with approve and abandon, and the two actions. No pushed screen, and so no route; the transcript's request lines still open nothing. The stale "banner" is the member's own standing, "Waiting to be brought back", above an "Ask to be brought back" button |
 | Phase 12: the recovery walk | `ShareGenerations.recover` and `recoverFrom`. The walk stops at a generation this host key was withheld from, since a repaired share leaves no recovery data -- a repaired member restoring from the phrase is repaired again. Nothing calls it yet: wiring it into a restore flow is the restore flow's |
-| Phase 13: the flag | `ExperimentalFeatures.shareRefresh`, from `isDevelopmentBuild()`: `BuildConfig.DEBUG` on Android, an unpackaged run or `-Dgiza.experimental=true` on desktop, `Platform.isDebugBinary` on iOS (unbuilt). D5's capability is **not built**: nothing advertises support, so a refresh including a member on an older build waits on them until a recipient abandons it |
+| Phase 13: the flag | Originally `ExperimentalFeatures.shareRefresh` (`isDevelopmentBuild()` / `-Dgiza.experimental=true`), retired in PR #155 so share refresh and repair are now always on in all builds. D5's capability is **not built**: nothing advertises support, so a refresh including a member on an older build waits on them until a recipient abandons it |
 | Phase 5: `dataExtractionRules` or `allowBackup="false"` | both. From Android 12 `allowBackup="false"` stops cloud backup but not a device-to-device transfer |
 
 ## The headline: enrollment cannot rotate a share
@@ -191,7 +191,7 @@ since a parent may only pin what the child's remote has.
 | D1 | Where does the refresh primitive live? | **In secp256k1-zkp, as a `frost_refresh` module beside `frost_enrollment`**, with bindings up the chain the way enrollment came. It shares the frost module's identifier-to-evaluation-point convention, gets Python vectors, and goes through the same review | In bitcoin-kmp, as Kotlin over `PrivateKey`/`PublicKey` arithmetic (each op calls libsecp256k1). Phases 1–2 collapse into Phase 3 and the chain bump shrinks. The cost: protocol code with no reference implementation and no vectors, in a place no cryptographer reviews |
 | D2 | Who has to take part? | **Every recipient.** A refresh cannot finish until all of `R` confirms, the same rule ChillDKG has. Anyone not taking part is withheld and repaired afterwards | Letting a refresh finish without some recipients means a member who later finds their delta inconsistent has no one to complain to. Repair already covers the absent member |
 | D3 | How are two concurrent refreshes kept from forking the group? | **Two rules together.** (a) A device confirms at most one refresh per (key, base generation), write-once, like the nonce rules on `FrostSigningSession`. (b) `|R|` must exceed half the ids not yet retired, and must be at least `t`. Any two recipient sets then overlap, so at most one certificate can exist | Without (b), a 2-of-5 group could finish two disjoint refreshes, each with its own generation `g+1`, and sign with neither |
-| D4 | Ship gate | **Behind a build flag, off in release, until upstream drops "experimental" from `frost_enrollment` and `frost_refresh` has had independent review.** submodule-refresh.md Phase 6 already says this for enrollment | Shipping earlier means accepting unreviewed key-handling code on the group's only key |
+| D4 | Ship gate | **Behind a build flag, off in release, until upstream drops "experimental" from `frost_enrollment` and `frost_refresh` has had independent review.** submodule-refresh.md Phase 6 already says this for enrollment *(Historical decision — PR #155 later retired `ExperimentalFeatures.shareRefresh` so share refresh is always on in all builds.)* | Shipping earlier means accepting unreviewed key-handling code on the group's only key |
 | D5 | Groups with Bennu members | **Refuse a refresh whose recipients include a member whose client has not advertised support.** A Bennu peer cannot take part, so the refresh would withhold them, which removes them from signing | Port the protocol to Bennu first (Giza → Bennu is a cherry-pick, the reverse of [giza-rebrand.md](./giza-rebrand.md) Phase 9) |
 | D6 | When is the old share wiped? | **Once the group has signed the generation-`g+1` key state (30326).** That signature is the proof that `t` members can sign with the new shares. Before it, a broken refresh would otherwise leave nothing to sign with | Wiping at the certificate is earlier, but trusts that the new shares work without a signature showing it |
 | D7 | Where does a refresh run? | **In the Marmot room whose id the key derives**, p-tagging the recipients, as a subgroup's ceremony does in its parent. A key with no room yet cannot be refreshed. Its holders can just run the ceremony again | The NIP-17 room the ceremony ran in. That room has no record of removals, which is what a refresh is most often for |
@@ -728,8 +728,8 @@ honest copy is that a reinstalled device is repaired (10a), not restored.
 
 #### Phase 13: rollout
 
-- **The flag (D4).** `BuildConfig`-style, off in release. The key screen shows no rotate action,
-  and inbound 30340s are declined out loud with "this build cannot rotate shares".
+- **The flag (D4, historical).** Originally `BuildConfig`-style, off in release: the key screen showed no rotate action,
+  and inbound 30340s were declined out loud with "this build cannot rotate shares". PR #155 later retired `ExperimentalFeatures.shareRefresh` so share refresh is always on in all builds.
 - **Capability.** The support D5 checks for is a value in the client's key package or profile
   tags, so a proposer can refuse before anyone deals.
 - **Compatibility.**
@@ -785,4 +785,4 @@ honest copy is that a reinstalled device is repaired (10a), not restored.
 | 10 | Giza | repair: same identity, new identity | re-enrollment tests |
 | 11 | Giza | Shares section, refresh and repair screens | `m3Audit`, `check` |
 | 12 | Giza | recovery walk across generations | recovery equals live to `g = 3` |
-| 13 | Giza | flag, capability, device checks | flag off in release; device checks named in PR |
+| 13 | Giza | flag, capability, device checks | flag off in release (flag later retired in PR #155; always on in all builds); device checks named in PR |

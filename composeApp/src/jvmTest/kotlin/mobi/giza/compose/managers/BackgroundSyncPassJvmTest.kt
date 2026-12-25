@@ -17,11 +17,15 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
@@ -125,34 +129,38 @@ class BackgroundSyncPassJvmTest {
         db.notificationDao().arm(user, Clock.System.now())
     }
 
-    private suspend fun delivered(text: String) = db.chatMessageDao().upsert(
-        ChatMessage(
-            senderPublicKey = peer,
-            isUserMessage = false,
-            giftWrapPayloadId = null,
-            marmotGroupEventId = null,
-            marmotInnerEventId = null,
-            chatRoomId = room,
-            content = text,
-            createdAt = Clock.System.now(),
+    // Block the test thread against Room's Dispatchers.IO pool so runTest's TestCoroutineScheduler
+    // stays frozen until the SQLite insert commits instead of advancing virtual timers mid-write.
+    private fun delivered(text: String) = runBlocking {
+        db.chatMessageDao().upsert(
+            ChatMessage(
+                senderPublicKey = peer,
+                isUserMessage = false,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = null,
+                marmotInnerEventId = null,
+                chatRoomId = room,
+                content = text,
+                createdAt = Clock.System.now(),
+            )
         )
-    )
+    }
 
     @Test
-    fun `nothing runs while the app is on screen`() = runBlocking {
+    fun `nothing runs while the app is on screen`() = runTest {
         visible.value = true
         assertEquals(BackgroundSyncPass.Outcome.Visible, pass().run(BackgroundSyncPass.Kind.Quick, 5.seconds))
         assertEquals(0, enginesStarted)
     }
 
     @Test
-    fun `nothing runs without a profile that can sign`() = runBlocking {
+    fun `nothing runs without a profile that can sign`() = runTest {
         assertEquals(BackgroundSyncPass.Outcome.NoIdentity, pass(defaultIdentity = null).run(BackgroundSyncPass.Kind.Quick, 5.seconds))
         assertEquals(0, enginesStarted)
     }
 
     @Test
-    fun `nothing runs for a profile whose notifications are off`() = runBlocking {
+    fun `nothing runs for a profile whose notifications are off`() = runTest {
         seed()
         db.notificationDao().setSettings(user, enabled = false, messages = true, needsYou = true, groupActivity = false, showMessageText = true)
         assertEquals(BackgroundSyncPass.Outcome.Disabled, pass().run(BackgroundSyncPass.Kind.Full, 5.seconds))
@@ -161,12 +169,12 @@ class BackgroundSyncPassJvmTest {
 
     /** The pass's whole job, in one: activate, hold, notice the delivery, post it, let go, record. */
     @Test
-    fun `a message delivered during the pass is posted, and the pass puts everything back`() = runBlocking {
+    fun `a message delivered during the pass is posted, and the pass puts everything back`() = runTest {
         seed()
-        val running = async(Dispatchers.Default) { pass().run(BackgroundSyncPass.Kind.Full, 60.seconds) }
+        val running = async { pass().run(BackgroundSyncPass.Kind.Full, 60.seconds) }
 
         // The engines see the identity and the connections held, as a launch would give them.
-        while (active.value == null) delay(10)
+        active.first { it != null }
         assertSame(identity, active.value)
         assertTrue(mobi.giza.compose.AppLifecycle.KEEP_BACKGROUND_PASS in kept)
 
@@ -187,11 +195,11 @@ class BackgroundSyncPassJvmTest {
     }
 
     @Test
-    fun `a pass cut off by its deadline still posts what it filed, and says so`() = runBlocking {
+    fun `a pass cut off by its deadline still posts what it filed, and says so`() = runTest {
         seed()
         syncPending.value = true
-        val running = async(Dispatchers.Default) { pass().run(BackgroundSyncPass.Kind.Quick, 9.seconds) }
-        delay(200)
+        val running = async { pass().run(BackgroundSyncPass.Kind.Quick, 9.seconds) }
+        active.first { it != null }
         delivered("before the cut")
 
         assertEquals(BackgroundSyncPass.Outcome.Deadline, running.await())
@@ -201,7 +209,7 @@ class BackgroundSyncPassJvmTest {
 
     /** A row that can never be sent does not move, and is no reason to stay up until the deadline. */
     @Test
-    fun `a stuck outbound row does not hold the pass to its deadline`() = runBlocking {
+    fun `a stuck outbound row does not hold the pass to its deadline`() = runTest {
         seed()
         outbound.value = 3
         assertEquals(BackgroundSyncPass.Outcome.Completed, pass().run(BackgroundSyncPass.Kind.Full, 60.seconds))
@@ -209,7 +217,7 @@ class BackgroundSyncPassJvmTest {
 
     /** A process whose screen set the identity before the pass began keeps it afterwards. */
     @Test
-    fun `an identity a screen set is left as it was`() = runBlocking {
+    fun `an identity a screen set is left as it was`() = runTest {
         seed()
         active.value = identity
         assertEquals(BackgroundSyncPass.Outcome.Completed, pass(defaultIdentity = null).run(BackgroundSyncPass.Kind.Full, 60.seconds))
@@ -218,12 +226,12 @@ class BackgroundSyncPassJvmTest {
 
     /** WorkManager and a push, say, asking at once: the second finds the first and leaves. */
     @Test
-    fun `two passes at once are one`(): Unit = runBlocking {
+    fun `two passes at once are one`() = runTest {
         seed()
         syncPending.value = true
         val shared = pass()
-        val first = async(Dispatchers.Default) { shared.run(BackgroundSyncPass.Kind.Quick, 30.seconds) }
-        while (active.value == null) delay(10)
+        val first = async { shared.run(BackgroundSyncPass.Kind.Quick, 30.seconds) }
+        active.first { it != null }
 
         assertEquals(BackgroundSyncPass.Outcome.AlreadyRunning, shared.run(BackgroundSyncPass.Kind.Quick, 9.seconds))
 
@@ -233,20 +241,22 @@ class BackgroundSyncPassJvmTest {
 
     // -- a notification's reply (Phase 13) -------------------------------------------------
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `a reply runs as the default profile, waits for it to leave, and puts the profile back`() = runBlocking {
+    fun `a reply runs as the default profile, waits for it to leave, and puts the profile back`() = runTest {
         seed()
-        var ranAs: Identity? = null
-        val sending = async(Dispatchers.Default) {
+        val workStarted = CompletableDeferred<Identity?>()
+        val sending = async {
             pass().withProfile(user, 30.seconds) {
-                ranAs = active.value
                 outbound.value = 1
+                workStarted.complete(active.value)
                 true
             }
         }
         // Under quietFor: a queue that has not moved for that long is treated as stuck, by design.
-        while (ranAs == null) delay(5)
-        delay(50)
+        val ranAs = workStarted.await()
+        advanceTimeBy(50.milliseconds)
+        runCurrent()
         assertTrue(sending.isActive, "returned before what it queued had left")
         outbound.value = 0
 
@@ -256,7 +266,7 @@ class BackgroundSyncPassJvmTest {
     }
 
     @Test
-    fun `a reply is never sent as somebody else`() = runBlocking {
+    fun `a reply is never sent as somebody else`() = runTest {
         seed()
         var ran = false
         assertEquals(false, pass().withProfile("c".repeat(64), 5.seconds) { ran = true; true }, "the default profile is someone else")
@@ -267,7 +277,7 @@ class BackgroundSyncPassJvmTest {
     }
 
     @Test
-    fun `run aborts without overwriting when another identity becomes active before activation`() = runBlocking {
+    fun `run aborts without overwriting when another identity becomes active before activation`() = runTest {
         seed()
         val otherKey = PrivateKey(ByteVector32("03".repeat(32)))
         val otherIdentity = Identity.signing(
@@ -300,7 +310,7 @@ class BackgroundSyncPassJvmTest {
     }
 
     @Test
-    fun `withProfile aborts without running work when another identity becomes active before activation`() = runBlocking {
+    fun `withProfile aborts without running work when another identity becomes active before activation`() = runTest {
         seed()
         val otherKey = PrivateKey(ByteVector32("04".repeat(32)))
         val otherIdentity = Identity.signing(

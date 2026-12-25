@@ -1,5 +1,22 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import mobi.giza.compose.ui.composable.widgets.EmptyState
+import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.could_not_save_to_notes_to_self
+import mobi.giza.compose.resources.saved_to_notes_to_self
+import mobi.giza.compose.resources.save_to_notes_to_self
+import mobi.giza.compose.nostr.NotesToSelf
+import androidx.compose.material.icons.filled.EditNote
+import mobi.giza.compose.ui.composable.ClipboardExpiry
+import mobi.giza.compose.resources.cancel
+import mobi.giza.compose.resources.notes_to_self_delete
+import mobi.giza.compose.resources.notes_to_self_delete_body
+import mobi.giza.compose.resources.notes_to_self_delete_title
+import mobi.giza.compose.resources.notes_to_self_could_not_delete
+import mobi.giza.compose.resources.notes_to_self_deleted
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.BorderStroke
@@ -107,6 +124,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import mobi.giza.compose.resources.quoted_message_has_link_preview
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -116,6 +134,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
@@ -131,6 +151,7 @@ import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.nostr.AgentApprovals
 import mobi.giza.compose.nostr.AgentNotices
 import mobi.giza.compose.nostr.ChatMarkdown
+import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import androidx.compose.runtime.LaunchedEffect
@@ -229,6 +250,32 @@ fun ChatTranscript(
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
     val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
     val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+    val savedToNotesNotice = stringResource(Res.string.saved_to_notes_to_self)
+    val couldNotSaveToNotesNotice = stringResource(Res.string.could_not_save_to_notes_to_self)
+    val noteDeletedNotice = stringResource(Res.string.notes_to_self_deleted)
+    val couldNotDeleteNoteNotice = stringResource(Res.string.notes_to_self_could_not_delete)
+
+    // A deleted note is gone from every device; the ciphertext on the relays is not, and the
+    // dialog says so rather than promise more (docs/notes-to-self.md, D8).
+    if (viewModel.confirmingDeletionOf != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.askToDelete(null) },
+            title = { Text(stringResource(Res.string.notes_to_self_delete_title)) },
+            text = { Text(stringResource(Res.string.notes_to_self_delete_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteConfirmedNote { result ->
+                            notify(if (result.getOrDefault(false)) noteDeletedNotice else couldNotDeleteNoteNotice)
+                        }
+                    }
+                ) { Text(stringResource(Res.string.notes_to_self_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.askToDelete(null) }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -246,6 +293,7 @@ fun ChatTranscript(
                         .firstOrNull { it.chatMessage.id == shownId }
                         ?.let { shown ->
                             MessageInfoSheet(
+                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
                                 message = shown,
                                 nameFor = { viewModel.nameFor(it) },
                                 onSendAgain = {
@@ -414,7 +462,15 @@ fun ChatTranscript(
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125)
                 ) {
 
-                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
+                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty() && viewModel.localChatRoom.isNotesToSelf) {
+                        // Says what notes to self are and where they live, before the first one
+                        // (docs/notes-to-self.md, D5). No more than that: it promises nothing a
+                        // relay that forgets would break.
+                        EmptyState(
+                            message = stringResource(Res.string.notes_to_self_empty),
+                            icon = Icons.Default.Lock,
+                        )
+                    } else if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
                         Spacer(
                             modifier = Modifier.height(MaterialTheme.spacing.space250)
                         )
@@ -859,7 +915,11 @@ fun ChatTranscript(
                                             content = localChatMessage.chatMessage.content,
                                             resolveName = viewModel::nameFor,
                                         )
-                                        clipboardManager.setText(AnnotatedString(plain))
+                                        copyChatText(
+                                            clipboardManager = clipboardManager,
+                                            text = plain,
+                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                        )
                                         viewModel.openMessageActions(null)
                                         coroutineScope.launch {
                                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -1043,10 +1103,32 @@ fun ChatTranscript(
                                                         )
                                                     }
 
-                                                    SelectionContainer {
-                                                        ChatMarkdownText(
+                                                    // The message's files (docs/p2p-media-webtorrent.md, Phase 8),
+                                                    // keyed as its reactions are: the inner event id, or the rumor's.
+                                                    val messageAttachments = viewModel.attachmentsOf(localChatMessage)
+                                                    if (messageAttachments.isNotEmpty()) {
+                                                        MessageAttachments(
+                                                            attachments = messageAttachments,
+                                                            progress = viewModel.transferProgress,
+                                                            read = viewModel::readAttachment,
+                                                            onRetry = viewModel::retryAttachment,
+                                                            transfersRun = viewModel.canSendFiles,
+                                                        )
+                                                    }
+
+                                                    // A file message with no caption has no words of its own to show.
+                                                    if (messageAttachments.isEmpty() || localChatMessage.chatMessage.content.isNotBlank()) {
+                                                        ChatMessageBody(
                                                             content = localChatMessage.chatMessage.content,
                                                             resolveName = viewModel::nameFor,
+                                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            onCopyText = { text ->
+                                                                copyChatText(
+                                                                    clipboardManager = clipboardManager,
+                                                                    text = text,
+                                                                    isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                                )
+                                                            },
                                                         )
                                                     }
                                                     // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
@@ -1068,7 +1150,10 @@ fun ChatTranscript(
                                                         )
                                                         localChatMessage.chatMessage.expiresAt?.let { DisappearsIcon(it) }
                                                         if (localChatMessage.chatMessage.isUserMessage) {
-                                                            DeliveryStatusIcon(localChatMessage.deliveryStatus)
+                                                            DeliveryStatusIcon(
+                                                                localChatMessage.deliveryStatus,
+                                                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            )
                                                         }
 
                                                     }
@@ -1148,6 +1233,43 @@ fun ChatTranscript(
                                                             Icon(Icons.Default.Info, contentDescription = Decorative)
                                                         },
                                                         onClick = { viewModel.openDeliveryInfo(localChatMessage.chatMessage.id) },
+                                                    )
+                                                }
+                                                if (NotesToSelf.canSaveToNotes(
+                                                        isInNotesRoom = viewModel.localChatRoom.isNotesToSelf,
+                                                        messageType = localChatMessage.chatMessage.messageType,
+                                                        content = localChatMessage.chatMessage.content,
+                                                        isOwn = localChatMessage.chatMessage.isUserMessage,
+                                                        expires = localChatMessage.chatMessage.expiresAt != null,
+                                                    )
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.save_to_notes_to_self))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.EditNote, contentDescription = Decorative)
+                                                        },
+                                                        onClick = {
+                                                            val plain = formatChatMessageForClipboard(
+                                                                content = localChatMessage.chatMessage.content,
+                                                                resolveName = viewModel::nameFor,
+                                                            )
+                                                            viewModel.saveToNotes(plain) { result ->
+                                                                notify(if (result.isSuccess) savedToNotesNotice else couldNotSaveToNotesNotice)
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                                if (viewModel.localChatRoom.isNotesToSelf && localChatMessage.chatMessage.isUserMessage) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.notes_to_self_delete))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Delete, contentDescription = Decorative)
+                                                        },
+                                                        onClick = { viewModel.askToDelete(localChatMessage.chatMessage) },
                                                     )
                                                 }
                                                 if (canReplyPrivately) {
@@ -1932,6 +2054,46 @@ private fun QuotedReplyCard(
             color = containerColor,
         ) {
             content()
+        }
+    }
+}
+
+internal fun copyChatText(
+    clipboardManager: ClipboardManager,
+    text: String,
+    isNotesToSelf: Boolean,
+    expiryAfter: Duration = ClipboardExpiry.DEFAULT_AFTER,
+    expiryScope: CoroutineScope = ClipboardExpiry.defaultScope,
+) {
+    clipboardManager.setText(AnnotatedString(text))
+    // A note to self is where people keep what they would not
+    // leave lying on a clipboard (docs/notes-to-self.md, D9).
+    if (isNotesToSelf) {
+        ClipboardExpiry.clearLater(clipboardManager, text, after = expiryAfter, scope = expiryScope)
+    }
+}
+
+@Composable
+internal fun ChatMessageBody(
+    content: String,
+    resolveName: (HexKey) -> String,
+    isNotesToSelf: Boolean,
+    onCopyText: (String) -> Unit,
+) {
+    if (isNotesToSelf) {
+        // No SelectionContainer: selection/keyboard copy would bypass ClipboardExpiry.clearLater.
+        ChatMarkdownText(
+            content = content,
+            resolveName = resolveName,
+            onCopyText = onCopyText,
+        )
+    } else {
+        SelectionContainer {
+            ChatMarkdownText(
+                content = content,
+                resolveName = resolveName,
+                onCopyText = onCopyText,
+            )
         }
     }
 }

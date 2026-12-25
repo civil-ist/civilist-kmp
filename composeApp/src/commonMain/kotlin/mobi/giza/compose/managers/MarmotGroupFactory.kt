@@ -4,6 +4,7 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentGroupState
@@ -21,6 +22,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
 
 enum class AccountDevicesActivationResult {
     ACTIVATED,
@@ -66,6 +68,8 @@ object MarmotGroupFactory {
      *   behind it, random otherwise.
      * @param adminPublicKeys the founding admins. The creator is one whether or not it
      *   is listed.
+     * @param encryptedMedia the group's media policy (`0x800b`) at epoch 0: by default the one
+     *   with peer-to-peer files on ([GroupMediaPolicy.forNewGroups]). A legacy room has none.
      */
     suspend fun create(
         creator: KeyPair,
@@ -76,6 +80,7 @@ object MarmotGroupFactory {
         relays: List<String>,
         profile: MarmotProfile = MarmotProfile.DEFAULT_FOR_NEW_ROOMS,
         signer: NostrSigner? = null,
+        encryptedMedia: EncryptedMediaPolicyV2? = GroupMediaPolicy.forNewGroups(),
         supportedComponents: List<Int> = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
         leafComponents: (signatureKey: ByteArray) -> List<ComponentData> = { emptyList() },
     ): Created {
@@ -90,6 +95,7 @@ object MarmotGroupFactory {
             adminPublicKeys = adminPublicKeys,
             relays = relays,
             profile = profile,
+            encryptedMedia = encryptedMedia,
             supportedComponents = supportedComponents,
             leafComponents = leafComponents,
         )
@@ -104,6 +110,7 @@ object MarmotGroupFactory {
         adminPublicKeys: Collection<HexKey>,
         relays: List<String>,
         profile: MarmotProfile = MarmotProfile.DEFAULT_FOR_NEW_ROOMS,
+        encryptedMedia: EncryptedMediaPolicyV2? = GroupMediaPolicy.forNewGroups(),
         supportedComponents: List<Int> = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
         leafComponents: (signatureKey: ByteArray) -> List<ComponentData> = { emptyList() },
     ): Created {
@@ -152,7 +159,8 @@ object MarmotGroupFactory {
                     ),
                     additionalAdmins = admins.filterNot { it == creatorHex }.map { it.hexToByteArray() },
                     retention = null,
-                    encryptedMedia = null,
+                    // "Allow peer-to-peer files", on by default (docs/p2p-media-webtorrent.md, D6).
+                    encryptedMedia = encryptedMedia,
                     ciphersuite = MlsCiphersuite.DEFAULT,
                     supportedComponents = supportedComponents,
                     leafComponents = leafComponents,

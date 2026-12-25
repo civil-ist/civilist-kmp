@@ -63,7 +63,13 @@ class DeviceGroupStoresHardeningJvmTest {
     private val databases = mutableListOf<GizaDatabase>()
 
     @AfterTest
-    fun closeDatabases() = databases.forEach { it.close() }
+    fun closeDatabases() {
+        try {
+            databases.forEach { it.close() }
+        } finally {
+            JvmKeyStore.lock()
+        }
+    }
 
     private inner class PersistentDevice(
         val keys: KeyPair,

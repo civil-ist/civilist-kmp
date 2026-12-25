@@ -165,7 +165,7 @@ say.
 |---|---|---|---|
 | R1 | What does taking part consent to? | **The whole rotation.** `dealApprovedAt` keeps its column and name and now means "agreed to take part, with these members withheld". The member is not asked about this rotation again, and neither is the signature on its key state when that state is exactly what the rotation implies | Keep row 7 asked. A rotation still needs `t` taps after the certificate before the old shares are wiped, and in the meantime the old shares stay on every device |
 | R2 | Is proposing the proposer's approval? | **Yes, once the proposal is a dialog that names who takes part and who is withheld, stale members included.** The reason the proposer is asked today is that "proposing is not agreeing to withhold whomever the form defaulted to". The fix for that is a form that shows its defaults. Asking again afterwards does not fix it | The proposer taps twice: the button, then the row. Harmless, but it is the same decision twice |
-| R3 | Anything new on the wire? | **No.** Kinds 30340-30345, the tags and the ordering stay. A Giza build from before this change keeps its gates, and a rotation that includes it finishes when that member taps, as today. Rotation is behind `ExperimentalFeatures.shareRefresh`, off in release, so no shipped build is affected | — |
+| R3 | Anything new on the wire? | **No.** Kinds 30340-30345, the tags and the ordering stay. A Giza build from before this change keeps its gates, and a rotation that includes it finishes when that member taps, as today. Rotation was originally behind `ExperimentalFeatures.shareRefresh` (off in release); PR #155 later retired that flag so share refresh is always on in all builds | — |
 | R4 | The schema | **No migration.** `confirmApprovedAt` stays, unread, with KDoc saying earlier builds wrote it. `ShareRefreshApprovalStep.CONFIRM` stays in the enum because `approvalRequestedThrough` stores it by name on rows already written. This matches automatic-key-ceremony.md Phase 0.3 | Drop both in a schema bump: a migration and a migration test for two nullable values nothing reads |
 | R5 | Bindings (10b) | **Still asked.** A key state that adds a `frost_member` binding re-binds an id to a new identity. That is governance, not arithmetic, and `fc437d05` was right to keep it asked. Phase 5 vouches only for a state whose bindings are exactly the ones already signed for that generation, which right after a rotation means none | — |
 | R6 | A timer that abandons by itself? | **No**, as in the ceremony. The Shares section says who the rotation is waiting on and since when. Whether that is too long is for the group to judge | — |
@@ -292,9 +292,8 @@ suspend fun resumeRunning(database: GizaDatabase, userPublicKey: HexKey, nostrPr
   Rename it to `resumeRunningRituals` while there, or leave the name and widen
   its KDoc. It runs from `SynchronizationViewModel` once the live subscription is
   open, so anything it publishes goes into a pipeline that is already running.
-- **Behind the flag.** With `ExperimentalFeatures.shareRefresh` off it resumes
-  nothing. A release build has no rotations to resume. If one somehow exists, it
-  was refused on arrival.
+- **Behind the flag (historical).** Originally, with `ExperimentalFeatures.shareRefresh` off it resumed
+  nothing, so a release build had no rotations to resume. PR #155 later retired `ExperimentalFeatures.shareRefresh` so rotation resumption is always on in all builds.
 
 The same sweep covers the second half of G6 for upgrades. A `g+1` key-state
 session that an old build left awaiting approval is re-checked against
@@ -598,5 +597,5 @@ instead of two.
 old build at *Store your new share* sits still until a message happens to
 arrive. **Phase 6's abandon card ships with Phase 2 or before it.** Without it, a
 member who has approved has no way to end a stalled rotation (G9). Phases 4 and 5
-are independent of each other and can land in either order. Everything is behind
-`ExperimentalFeatures.shareRefresh`, so no phase changes a release build.
+are independent of each other and can land in either order. Originally everything sat behind
+`ExperimentalFeatures.shareRefresh` (retired in PR #155, so share refresh is now always on in all builds).

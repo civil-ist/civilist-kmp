@@ -11,6 +11,7 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.takeFrom
 import io.ktor.client.statement.HttpReceivePipeline
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.takeFrom
@@ -80,6 +81,22 @@ internal object SafeRemoteMediaHttpClient {
         maxResponseBytes = RemoteMediaPolicy.MAX_PAGE_RESPONSE_BYTES,
         isAllowedContentType = RemoteMediaPolicy::isAllowedPageContentType,
         truncateAtLimit = true,
+    )
+
+    /**
+     * The client a file's Blossom copy is fetched, uploaded and deleted with
+     * (docs/p2p-media-webtorrent.md, D5): every guard above, with any content type, since a server
+     * names a blob as its uploader did and the bytes are ciphertext checked by hash anyway, and
+     * at most the size Giza fetches without asking (D10). A transfer sets a longer request
+     * timeout of its own.
+     */
+    fun createBlossomClient(
+        resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
+    ): HttpClient = create(
+        resolvePublicIps = resolvePublicIps,
+        // Ciphertext, so the plaintext limit plus the cipher's tag: a file at the limit still comes.
+        maxResponseBytes = mobi.giza.compose.nostr.media.MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES,
+        isAllowedContentType = { true },
     )
 
     /** The client a link preview fetches its image with: images only, and at most 2 MiB. D6. */
@@ -200,6 +217,12 @@ internal object SafeRemoteMediaHttpClient {
         return call.wrapWithContent(boundedChannel)
     }
 
+    private fun sameOrigin(a: Url, b: Url): Boolean =
+        a.protocol == b.protocol && a.host.equals(b.host, ignoreCase = true) && a.port == b.port
+
+    /** Headers that speak for the caller, which a redirect to another origin does not carry. */
+    private val CREDENTIAL_HEADERS = listOf(HttpHeaders.Authorization, HttpHeaders.Cookie, HttpHeaders.ProxyAuthorization)
+
     private fun isRedirectStatus(statusCode: Int): Boolean =
         statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308
 
@@ -285,8 +308,19 @@ internal object SafeRemoteMediaHttpClient {
                     }
                     val nextUrl = resolveValidatedRedirectUrlOrNull(validatedUrl, location)
                         ?: throw IllegalArgumentException("Blocked unsafe remote media redirect target")
-                    val nextRequest = HttpRequestBuilder().takeFrom(currentRequest)
+                    // With its execution context: the caller's timeout and cancellation hold across the hop.
+                    val nextRequest = HttpRequestBuilder().takeFromWithExecutionContext(currentRequest)
                     nextRequest.url.takeFrom(nextUrl)
+                    // Another origin gets no credentials, and no request that writes or deletes:
+                    // an authorized upload's body and Authorization header would go with it.
+                    if (!sameOrigin(Url(validatedUrl), Url(nextUrl))) {
+                        if (currentRequest.method != HttpMethod.Get && currentRequest.method != HttpMethod.Head) {
+                            throw IllegalArgumentException(
+                                "Blocked cross-origin redirect of a ${currentRequest.method.value} request",
+                            )
+                        }
+                        CREDENTIAL_HEADERS.forEach(nextRequest.headers::remove)
+                    }
                     currentRequest = nextRequest
                     continue
                 }
