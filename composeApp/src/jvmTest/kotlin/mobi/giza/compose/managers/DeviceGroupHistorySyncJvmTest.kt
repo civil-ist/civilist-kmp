@@ -14,6 +14,7 @@ import com.vitorpamplona.marmot.features.accountSync.HistoryAttachmentKey
 import com.vitorpamplona.marmot.features.accountSync.HistoryBundles
 import com.vitorpamplona.marmot.features.accountSync.HistoryDelivery
 import com.vitorpamplona.marmot.features.accountSync.HistoryEvent
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
@@ -39,6 +40,7 @@ import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.AfterTest
@@ -67,6 +69,7 @@ import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotGroupEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackage
@@ -96,6 +99,7 @@ import mobi.giza.compose.notifications.NotificationStrings
 import mobi.giza.compose.notifications.PlatformNotifier
 import mobi.giza.compose.notifications.RoomNotification
 import fr.acinq.phoenix.security.JvmKeyStore
+import mobi.giza.compose.security.DatabaseSecretKeyException
 import mobi.giza.compose.security.DatabaseSecretKeySource
 import okio.Path.Companion.toPath
 
@@ -3056,8 +3060,10 @@ class DeviceGroupHistorySyncJvmTest {
         a.manager.buildGroupMessage(deviceGroupId, dummyBaseline)
         val initialGroup = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId))
         val expectedEpoch = initialGroup.epoch
+        val baselineStateBytes = requireNotNull(a.stores.mls.load(deviceGroupId))
         val initialRatchet = requireNotNull(initialGroup.exportOwnSenderRatchet())
-        assertTrue(a.stores.mls.saveSenderRatchet(deviceGroupId, initialRatchet.encodeTls()))
+        val initialRatchetBytes = initialRatchet.encodeTls()
+        assertTrue(a.stores.mls.saveSenderRatchet(deviceGroupId, initialRatchetBytes))
         val dummyRumor = buildRumor(a.owner, ChatEvent.KIND, "dummy-cas", now - 10)
         // Advance durable ratchet on disk ahead of expectedApplicationGeneration!
         val outboundAdv = a.manager.buildGroupMessage(deviceGroupId, dummyRumor)
@@ -3078,6 +3084,7 @@ class DeviceGroupHistorySyncJvmTest {
         )
         val syntheticStagedBytes = initialRatchet.copy(applicationGeneration = initialRatchet.applicationGeneration + 1).encodeTls()
 
+        // 1. Stale expectedSenderRatchetBytes / generation -> fail-closed & rollback.
         assertFailsWith<IllegalStateException> {
             a.stores.commitOwedHistoryDeliveriesAtomically(
                 owed = owed,
@@ -3085,20 +3092,219 @@ class DeviceGroupHistorySyncJvmTest {
                 truncated = true,
                 deviceGroupId = deviceGroupId,
                 senderRatchetBytes = syntheticStagedBytes,
+                expectedStateBytes = baselineStateBytes,
+                expectedSenderRatchetBytes = initialRatchetBytes,
+                requireBaselineRatchet = true,
                 expectedRatchetEpoch = expectedEpoch,
                 expectedApplicationGeneration = initialRatchet.applicationGeneration,
                 expectedHandshakeGeneration = initialRatchet.handshakeGeneration,
             )
         }
+        assertEquals(newerGen, a.stores.mls.loadSenderRatchet(deviceGroupId)?.let { OwnSenderRatchet.decodeTlsOrNull(it)?.applicationGeneration })
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+        assertFalse(a.stores.loadHistoryGroupMeta(chatId).exportTruncated)
+        assertEquals(1, a.stores.work.load()?.owed?.size)
 
-        // Verify durable ratchet untouched, pending delivery & exportTruncated rolled back, and owed preserved.
-        val persistedGen = a.stores.mls.loadSenderRatchet(deviceGroupId)?.let { OwnSenderRatchet.decodeTlsOrNull(it)?.applicationGeneration }
-        assertEquals(newerGen, persistedGen)
+        // 2. Absent state row MUST fail-closed and never insert a blank state row.
+        val missingGroupId = "fe".repeat(32)
+        assertFailsWith<IllegalStateException> {
+            a.stores.commitOwedHistoryDeliveriesAtomically(
+                owed = owed,
+                deliveries = listOf(syntheticDelivery),
+                truncated = true,
+                deviceGroupId = missingGroupId,
+                senderRatchetBytes = syntheticStagedBytes,
+                expectedStateBytes = baselineStateBytes,
+                expectedSenderRatchetBytes = newerRatchetBytes,
+                requireBaselineRatchet = true,
+            )
+        }
+        assertNull(a.db.marmotDeviceGroupStateDao().get(a.owner, missingGroupId))
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+
+        // 3. Equal-epoch divergent expectedStateBytes MUST fail-closed and roll back.
+        val divergentStateBytes = baselineStateBytes.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0x01).toByte() }
+        val nextStagedBytes = initialRatchet.copy(
+            epoch = expectedEpoch,
+            applicationGeneration = newerGen + 1,
+            handshakeGeneration = initialRatchet.handshakeGeneration,
+        ).encodeTls()
+        assertFailsWith<IllegalStateException> {
+            a.stores.commitOwedHistoryDeliveriesAtomically(
+                owed = owed,
+                deliveries = listOf(syntheticDelivery),
+                truncated = true,
+                deviceGroupId = deviceGroupId,
+                senderRatchetBytes = nextStagedBytes,
+                expectedStateBytes = divergentStateBytes,
+                expectedSenderRatchetBytes = newerRatchetBytes,
+                requireBaselineRatchet = true,
+                expectedRatchetEpoch = expectedEpoch,
+                expectedApplicationGeneration = newerGen,
+                expectedHandshakeGeneration = initialRatchet.handshakeGeneration,
+            )
+        }
+        assertEquals(newerGen, a.stores.mls.loadSenderRatchet(deviceGroupId)?.let { OwnSenderRatchet.decodeTlsOrNull(it)?.applicationGeneration })
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+        assertEquals(1, a.stores.work.load()?.owed?.size)
+
+        // 4. Corrupt durable senderRatchet on disk MUST fail-closed rather than skipping validation.
+        a.db.marmotDeviceGroupStateDao().updateSenderRatchet(a.owner, deviceGroupId, byteArrayOf(1, 2, 3))
+        assertFailsWith<IllegalStateException> {
+            a.stores.commitOwedHistoryDeliveriesAtomically(
+                owed = owed,
+                deliveries = listOf(syntheticDelivery),
+                truncated = true,
+                deviceGroupId = deviceGroupId,
+                senderRatchetBytes = nextStagedBytes,
+                expectedStateBytes = baselineStateBytes,
+                expectedSenderRatchetBytes = null,
+                requireBaselineRatchet = false,
+                expectedRatchetEpoch = expectedEpoch,
+            )
+        }
         assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
         assertFalse(a.stores.loadHistoryGroupMeta(chatId).exportTruncated)
         assertEquals(1, a.stores.work.load()?.owed?.size)
 
         a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun postCommitThrowAfterSqliteCommitStillAdoptsLiveRatchet() = runBlocking<Unit> {
+        val dirA = Files.createTempDirectory("giza-post-commit-ratchet").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "6e".repeat(32)
+        val a = HistoryDevice(account, now = now, db = openFileDb(dirA))
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Post Commit Ratchet Room")
+        joinReceiverToChat(a, b, chatId)
+        seedWireMessage(a, chatId, buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must adopt live ratchet", now - 20), epoch = 1L)
+
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val baselineRumor = buildRumor(a.owner, ChatEvent.KIND, "baseline", now - 15)
+        a.manager.buildGroupMessage(deviceGroupId, baselineRumor)
+        val baseGen = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()).applicationGeneration
+        val baseRatchetBytes = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()).encodeTls()
+        assertTrue(a.stores.mls.saveSenderRatchet(deviceGroupId, baseRatchetBytes))
+
+        val owed = DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + owed))
+
+        // Throw right AFTER SQLite COMMIT inside commitOwedHistoryDeliveriesAtomically (platform epoch flush).
+        a.allowAck = false
+        var armed = false
+        a.stores.beforeAtomicDeliveryCommitHookForTest = { armed = true }
+        a.db.secretCipherHolder.beforePlatformEpochCommitForTest = {
+            if (armed) {
+                armed = false
+                throw DatabaseSecretKeyException("Simulated post-SQLite-COMMIT platform epoch finalize failure")
+            }
+        }
+        try {
+            a.router.syncHistory()
+        } finally {
+            a.stores.beforeAtomicDeliveryCommitHookForTest = null
+            a.db.secretCipherHolder.beforePlatformEpochCommitForTest = null
+        }
+
+        // SQLite COMMIT landed before the throw -> durable delivery exists, AND live ratchet must already be adopted!
+        val pendingAfter = a.stores.loadPendingHistoryDeliveries()
+        assertEquals(1, pendingAfter.size)
+        val durableGen = a.stores.mls.loadSenderRatchet(deviceGroupId)?.let { OwnSenderRatchet.decodeTlsOrNull(it)?.applicationGeneration }
+        val liveGen = a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()?.applicationGeneration
+        assertEquals(baseGen + 1, durableGen)
+        assertEquals(durableGen, liveGen, "Live group ratchet must match committed durable ratchet after post-commit throw")
+
+        // Flush pending platform epoch and verify subsequent outbound message never reuses durableGen.
+        assertTrue(a.db.flushPendingStateEpochCommit())
+        val followUpRumor = buildRumor(a.owner, ChatEvent.KIND, "after-post-commit", now - 5)
+        a.manager.buildGroupMessage(deviceGroupId, followUpRumor)
+        val nextLiveGen = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()).applicationGeneration
+        assertEquals((durableGen ?: 0) + 1, nextLiveGen)
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun durableUnlinkFencePersistsAcrossRestartAndClearsOnlyOnRelink() = runBlocking<Unit> {
+        val dirA = Files.createTempDirectory("giza-durable-unlink-fence").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "6f".repeat(32)
+        val b = HistoryDevice(account, now = now)
+        val attKeySameValue = DeviceGroupWork.AttachmentKey(chatId, "a1".repeat(32), "b2".repeat(32))
+        lateinit var owedSameValue: DeviceGroupWork.OwedHistory
+
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dirA))
+            linkDevices(a, b)
+            owedSameValue = DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)
+            createCurrentProfileRoom(a, chatId, "Durable Fence Room")
+            joinReceiverToChat(a, b, chatId)
+
+            val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Pre-unlink durable", now - 10)
+            seedWireMessage(a, chatId, msg, epoch = 1L)
+            val preWork = (a.stores.work.load() ?: DeviceGroupWork()).let {
+                it.copy(owed = it.owed + owedSameValue, attachmentKeys = listOf(attKeySameValue))
+            }
+            a.stores.work.save(preWork)
+            a.stores.recordOverflowAttachmentKeys(listOf(attKeySameValue))
+            a.stores.recordHistoryEventMeta(chatId, msg.id, epoch = 1L, expiresAt = now + 600)
+
+            assertTrue(a.router.completeLocalUnlink())
+            assertTrue(a.stores.isWorkScrubbedUntilRelink())
+
+            // Generic trust.save MUST NOT clear the unlink fence or open writers prematurely!
+            val currentTrust = a.stores.trust.load()
+            if (currentTrust != null) {
+                a.stores.trust.save(currentTrust.copy(unlinked = false))
+            }
+            assertTrue(a.stores.isWorkScrubbedUntilRelink())
+            assertNotNull(a.db.marmotDeviceGroupBlobDao().get(a.owner, "work_scrub_fence"))
+
+            // Simulate leftover WORK row surviving a mid-unlink crash right before process exit.
+            a.db.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(a.owner, "work", DeviceGroupWork(owed = listOf(owedSameValue)).encode()),
+            )
+            a.closeDb()
+        }
+
+        // Reopen fresh DB + fresh DeviceGroupStores without calling clearWorkAndHistory again.
+        run {
+            val db2 = openFileDb(dirA)
+            val stores2 = DeviceGroupStores(db2, b.owner)
+            stores2.preflightRecovery()
+
+            // Durable fence MUST persist across restart and preflightRecovery MUST sweep leftover work!
+            assertTrue(stores2.isWorkScrubbedUntilRelink())
+            assertNull(stores2.work.load())
+            assertNull(db2.marmotDeviceGroupBlobDao().get(b.owner, "work"))
+
+            // Late writers remain blocked until authoritative relink transition completes.
+            stores2.recordOverflowAttachmentKeys(listOf(attKeySameValue))
+            assertNull(stores2.loadOverflowAttachmentKey(chatId, attKeySameValue.ciphertextSha256))
+
+            // Explicit authoritative relink clears durable fence & generation-scoped overlays cleanly.
+            stores2.completeRelinkTransition()
+            assertFalse(stores2.isWorkScrubbedUntilRelink())
+            assertNull(db2.marmotDeviceGroupBlobDao().get(b.owner, "work_scrub_fence"))
+
+            // Legitimate post-relink copies matching pre-unlink values persist cleanly!
+            stores2.recordOverflowAttachmentKeys(listOf(attKeySameValue))
+            assertNotNull(stores2.loadOverflowAttachmentKey(chatId, attKeySameValue.ciphertextSha256))
+            stores2.work.save(DeviceGroupWork(owed = listOf(owedSameValue)))
+            assertEquals(listOf(owedSameValue), stores2.work.load()?.owed)
+            db2.close()
+        }
+
         b.closeDb()
     }
 

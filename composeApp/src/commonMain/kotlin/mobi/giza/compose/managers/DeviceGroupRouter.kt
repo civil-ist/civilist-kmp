@@ -49,6 +49,7 @@ import com.vitorpamplona.mls.framing.ContentType
 import com.vitorpamplona.mls.framing.MlsMessage
 import com.vitorpamplona.mls.framing.PrivateMessage
 import com.vitorpamplona.mls.framing.WireFormat
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
@@ -1213,6 +1214,7 @@ class DeviceGroupRouter(
                 val alreadyLinked = trust.linkedKeyPackageRef == refHex || trust.move?.linkedKeyPackageRef == refHex
                 if (!reserved && !alreadyLinked) return DeviceGroupRouteOutcome.NOT_HIDDEN
                 if (alreadyLinked && !reserved) {
+                    reconcileAuthoritativeRelinkLocked()
                     completePendingFirstCommitLocked()
                     if (trust.pendingLink == null) clearPendingInboundLinkWelcomesLocked()
                     DeviceGroupRouteOutcome.CONSUMED
@@ -1259,6 +1261,7 @@ class DeviceGroupRouter(
         fromPendingReplay: Boolean,
     ): DeviceGroupRouteOutcome = when (result) {
         is MarmotIngestResult.JoinedGroup -> {
+            reconcileAuthoritativeRelinkLocked()
             newDevice = null
             linkedSessionId = activeSessionId
             newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
@@ -2601,7 +2604,20 @@ class DeviceGroupRouter(
                 ),
             )
         }
-        val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) { groups.applyStaged(staged) }
+        val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            groups.applyStaged(staged).also {
+                if (staged.isFounding) {
+                    val stores = deviceStores
+                    if (stores != null && stores.isWorkScrubbedUntilRelink()) {
+                        val trust = groups.trust()
+                        val groupId = groups.deviceGroupNostrId()
+                        if (trust.trustsDeviceGroup && !trust.unlinked && groupId != null && manager.groupManager.getGroup(groupId) != null) {
+                            stores.completeRelinkTransition()
+                        }
+                    }
+                }
+            }
+        }
         if (deviceStores != null) {
             flushPendingWelcomesLocked()
         } else if (applied.welcome != null && wrappedWelcome != null) {
@@ -2633,6 +2649,18 @@ class DeviceGroupRouter(
         }
     }
 
+    private suspend fun reconcileAuthoritativeRelinkLocked() {
+        val stores = deviceStores ?: return
+        if (!stores.isWorkScrubbedUntilRelink()) return
+        engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            val trust = groups.trust()
+            val groupId = groups.deviceGroupNostrId()
+            if (trust.trustsDeviceGroup && !trust.unlinked && groupId != null && manager.groupManager.getGroup(groupId) != null) {
+                stores.completeRelinkTransition()
+            }
+        }
+    }
+
     private suspend fun completePendingFirstCommitLocked() {
         engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
             if (!groups.firstCommitDue()) return@withStateTransition
@@ -2658,6 +2686,70 @@ class DeviceGroupRouter(
         data object Defer : OwedCommitOutcome
         data object CapacityDeferred : OwedCommitOutcome
         data object Scrubbed : OwedCommitOutcome
+    }
+
+    private suspend fun evictInMemoryDeviceGroupLocked(deviceGroupId: HexKey) {
+        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(deviceGroupId)) {
+            runCatching { manager.groupManager.removeGroupState(deviceGroupId) }
+        }
+    }
+
+    private suspend fun finishCommittedHistoryAdoptionLocked(
+        deviceGroupId: HexKey,
+        stagedRatchet: OwnSenderRatchet,
+        committedMessageIds: List<String>,
+        owedChat: String,
+        truncated: Boolean,
+    ) {
+        val applied = manager.groupManager.getGroup(deviceGroupId)
+            ?.restoreOwnSenderRatchet(stagedRatchet) == true
+        if (!applied) {
+            evictInMemoryDeviceGroupLocked(deviceGroupId)
+            error("Failed to apply committed staged sender ratchet for ${deviceGroupId.take(8)}…")
+        }
+        committedMessageIds.forEach { msgId ->
+            runCatching { manager.inboundProcessor.markMessageProcessed(msgId) }
+        }
+        val normalizedChat = owedChat.lowercase()
+        if (truncated) {
+            transientIncompleteHistoryChats += normalizedChat
+        } else {
+            transientIncompleteHistoryChats -= normalizedChat
+        }
+    }
+
+    private suspend fun reconcileFailedOwedCommitLocked(
+        stores: DeviceGroupStores,
+        deviceGroupId: HexKey,
+        owed: DeviceGroupWork.OwedHistory,
+        stagedRatchet: OwnSenderRatchet,
+        stagedRatchetBytes: ByteArray,
+        baselineRatchetBytes: ByteArray?,
+        firstDeliveryEventId: String,
+        committedMessageIds: List<String>,
+        preparedTruncated: Boolean,
+    ): OwedCommitOutcome {
+        val durable = stores.inspectOwedCommitDurableOutcome(deviceGroupId, firstDeliveryEventId)
+        if (durable.readable && durable.ratchetBytes != null && durable.ratchetBytes.contentEquals(stagedRatchetBytes)) {
+            stores.recordOwedConsumedInProcess(owed)
+            finishCommittedHistoryAdoptionLocked(
+                deviceGroupId = deviceGroupId,
+                stagedRatchet = stagedRatchet,
+                committedMessageIds = committedMessageIds,
+                owedChat = owed.chat,
+                truncated = preparedTruncated,
+            )
+            return OwedCommitOutcome.Committed
+        }
+        val ratchetMatchesBaseline = if (baselineRatchetBytes == null) {
+            durable.ratchetBytes == null
+        } else {
+            durable.ratchetBytes != null && durable.ratchetBytes.contentEquals(baselineRatchetBytes)
+        }
+        if (!durable.readable || durable.hasPendingDelivery || !ratchetMatchesBaseline) {
+            evictInMemoryDeviceGroupLocked(deviceGroupId)
+        }
+        return OwedCommitOutcome.Defer
     }
 
     private suspend fun ownLeafTaggedLocked(): Boolean {
@@ -3107,7 +3199,29 @@ class DeviceGroupRouter(
                             }
                             val liveState = manager.groupManager.snapshot(deviceGroupId)
                                 ?: return@withStateTransition OwedCommitOutcome.Defer
+                            val baselineStateBytes = stores.mls.load(deviceGroupId)
+                                ?: return@withStateTransition OwedCommitOutcome.Defer
+                            val baselineState = runCatching { MlsGroupState.decodeTls(baselineStateBytes) }.getOrNull()
+                                ?: return@withStateTransition OwedCommitOutcome.Defer
+                            if (
+                                baselineState.groupContext.epoch != liveGroup.epoch ||
+                                !baselineState.groupContext.groupId.contentEquals(liveState.groupContext.groupId) ||
+                                !baselineState.groupContext.treeHash.contentEquals(liveState.groupContext.treeHash) ||
+                                !baselineState.groupContext.confirmedTranscriptHash.contentEquals(liveState.groupContext.confirmedTranscriptHash)
+                            ) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
                             val initialRatchet = liveGroup.exportOwnSenderRatchet()
+                            val baselineRatchetBytes = stores.mls.loadSenderRatchet(deviceGroupId)
+                            val initialRatchetBytes = initialRatchet?.encodeTls()
+                            val ratchetParityOk = if (baselineRatchetBytes == null) {
+                                initialRatchetBytes == null
+                            } else {
+                                initialRatchetBytes != null && baselineRatchetBytes.contentEquals(initialRatchetBytes)
+                            }
+                            if (!ratchetParityOk) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
                             val expectedEpoch = liveGroup.epoch
                             val expectedAppGen = initialRatchet?.applicationGeneration ?: 0
                             val expectedHandshakeGen = initialRatchet?.handshakeGeneration ?: 0
@@ -3115,7 +3229,7 @@ class DeviceGroupRouter(
                             val stagingStore = StagedMlsGroupStateStore(
                                 nostrGroupId = deviceGroupId,
                                 initialStateBytes = liveState.encodeTls(),
-                                initialSenderRatchet = initialRatchet?.encodeTls(),
+                                initialSenderRatchet = initialRatchetBytes,
                             )
                             val stagedGroupManager = MlsGroupManager(stagingStore)
                             stagedGroupManager.restoreAll()
@@ -3140,6 +3254,7 @@ class DeviceGroupRouter(
                             val stagedRatchet = checkNotNull(stagedGroupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()) {
                                 "Missing staged own sender ratchet for ${deviceGroupId.take(8)}…"
                             }
+                            val stagedRatchetBytes = stagedRatchet.encodeTls()
                             val currentLiveGroup = manager.groupManager.getGroup(deviceGroupId)
                                 ?: return@withStateTransition OwedCommitOutcome.Defer
                             val currentRatchet = currentLiveGroup.exportOwnSenderRatchet()
@@ -3150,33 +3265,61 @@ class DeviceGroupRouter(
                             ) {
                                 return@withStateTransition OwedCommitOutcome.Defer
                             }
-                            stores.commitOwedHistoryDeliveriesAtomically(
-                                owed = owed,
-                                deliveries = deliveries,
-                                truncated = prepared.truncated,
-                                deviceGroupId = deviceGroupId,
-                                senderRatchetBytes = stagedRatchet.encodeTls(),
-                                expectedRatchetEpoch = expectedEpoch,
-                                expectedApplicationGeneration = expectedAppGen,
-                                expectedHandshakeGeneration = expectedHandshakeGen,
-                            )
-                            kotlinx.coroutines.withContext(NonCancellable) {
-                                val applied = manager.groupManager.getGroup(deviceGroupId)
-                                    ?.restoreOwnSenderRatchet(stagedRatchet) == true
-                                check(applied) {
-                                    "Failed to apply committed staged sender ratchet for ${deviceGroupId.take(8)}…"
+                            val firstDeliveryEventId = deliveries.first().eventId.lowercase()
+                            var sqlCommitReturned = false
+                            try {
+                                stores.commitOwedHistoryDeliveriesAtomically(
+                                    owed = owed,
+                                    deliveries = deliveries,
+                                    truncated = prepared.truncated,
+                                    deviceGroupId = deviceGroupId,
+                                    senderRatchetBytes = stagedRatchetBytes,
+                                    expectedStateBytes = baselineStateBytes,
+                                    expectedSenderRatchetBytes = baselineRatchetBytes,
+                                    requireBaselineRatchet = true,
+                                    expectedRatchetEpoch = expectedEpoch,
+                                    expectedApplicationGeneration = expectedAppGen,
+                                    expectedHandshakeGeneration = expectedHandshakeGen,
+                                )
+                                sqlCommitReturned = true
+                                kotlinx.coroutines.withContext(NonCancellable) {
+                                    finishCommittedHistoryAdoptionLocked(
+                                        deviceGroupId = deviceGroupId,
+                                        stagedRatchet = stagedRatchet,
+                                        committedMessageIds = committedMessageIds,
+                                        owedChat = owed.chat,
+                                        truncated = prepared.truncated,
+                                    )
                                 }
-                                committedMessageIds.forEach { msgId ->
-                                    runCatching { manager.inboundProcessor.markMessageProcessed(msgId) }
+                                OwedCommitOutcome.Committed
+                            } catch (t: Throwable) {
+                                if (!sqlCommitReturned) {
+                                    val reconciledOutcome = kotlinx.coroutines.withContext(NonCancellable) {
+                                        reconcileFailedOwedCommitLocked(
+                                            stores = stores,
+                                            deviceGroupId = deviceGroupId,
+                                            owed = owed,
+                                            stagedRatchet = stagedRatchet,
+                                            stagedRatchetBytes = stagedRatchetBytes,
+                                            baselineRatchetBytes = baselineRatchetBytes,
+                                            firstDeliveryEventId = firstDeliveryEventId,
+                                            committedMessageIds = committedMessageIds,
+                                            preparedTruncated = prepared.truncated,
+                                        )
+                                    }
+                                    if (reconciledOutcome == OwedCommitOutcome.Committed) {
+                                        if (t is CancellationException || t is mobi.giza.compose.security.DatabaseStateRollbackException) {
+                                            throw t
+                                        }
+                                        logger.w(
+                                            "Owed history SQLite commit succeeded before post-commit failure for ${owed.chat.take(8)}…; completed live ratchet adoption: ${t.message}",
+                                            t,
+                                        )
+                                        return@withStateTransition OwedCommitOutcome.Committed
+                                    }
                                 }
-                                val normalizedChat = owed.chat.lowercase()
-                                if (prepared.truncated) {
-                                    transientIncompleteHistoryChats += normalizedChat
-                                } else {
-                                    transientIncompleteHistoryChats -= normalizedChat
-                                }
+                                throw t
                             }
-                            OwedCommitOutcome.Committed
                         }
                     } catch (e: CancellationException) {
                         throw e
