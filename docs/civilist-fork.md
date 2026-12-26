@@ -470,9 +470,10 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
      civil.ist seals under `KEY_NO_AUTH` and names its files `civilist-product-*`.
    - `GizaUiExtensions(qrLogo)` (#173): civil.ist's braces in the middle of its QR codes
      (`CivilistQrLogo`), as before the adoption.
+   - `GizaHost(legacyNames)` (#183): the on-disk names 0.1.x spelled `civilist`, below.
    Its strings are civil.ist's own catalogue (`ist.civil.app.resources`), and `asset-audit.sh` is back,
    widened to the library's network packages.
-   The submodule pins `giza` at `bc0b9563`, the merge of #174.
+   The submodule pins `giza` at `84ee204e`, the merge of #183.
 6. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
    through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
 7. **The database.** `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's own
@@ -484,25 +485,30 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    the environment on the desktop, the `Info.plist` key on iOS, and on Android the build's
    `-Pcivilist.dmRelays` / `CIVILIST_DM_RELAYS`, passed as `dmRelayOverrides` from `BuildConfig`.
 
-**What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way. On
-an install over civil.ist 0.1.x:
+**What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way.
+`CivilistHost.legacyNames` (`CivilistLegacyNames`, through giza-kmp #183's `HostLegacyNames`) names
+0.1.x's spellings, and the library honours them on an install upgraded over 0.1.x:
 
+- the desktop app takes 0.1.x's `.civilist-profile.lock` as well as `.giza-profile.lock`, so it and a
+  0.1.x process still running on the directory exclude each other (`Main.kt` passes the names to
+  `DesktopProfileLock.acquire`);
+- `aux.db`'s `__civilist_wal_scrub__` marker counts as an owed scrub, cleared only after the
+  verified scrub succeeds;
+- `aux.db`'s `__civilist_revoked_link_preview__` tombstones keep their broadcasts from being
+  rescheduled, registered or sent. They are read where they are, never moved or deleted;
+- the stay-connected choice (`civilist_background` preferences) is copied once into the library's;
 - the periodic sync re-registers as `giza-background-sync`, and `CivilistApplication` cancels the
-  old `civilist-background-sync` entry, whose worker class no longer exists, at every launch;
-- the desktop profile lock is `.giza-profile.lock`, not `.civilist-profile.lock`, so a 0.1.x
-  process and the upgrade could both hold "the" lock over one data directory;
-- `aux.db`'s `__civilist_wal_scrub__` marker is no longer read, so a verified scrub owed after an
-  isolated leave is skipped;
-- `aux.db`'s `__civilist_revoked_link_preview__` tombstones are no longer read, so a revoked
-  link-preview broadcast is no longer recognised as revoked;
-- the stay-connected switch (`civilist_background` preferences) reads as off until turned on again;
-- the placeholder-profile anchor hashes `giza:` rather than `civilist:`, which can leave a
-  duplicate placeholder.
+  old `civilist-background-sync` entry, whose worker class no longer exists, at every launch.
 
-None of these loses a profile, a key or a group. All but the first are the library's code, so each
-wants a library seam through which a host names its legacy spellings, and a one-time step on
-upgrade; they are listed as open below. The lock and the two `aux.db` markers block civil.ist's
-first release on the library.
+The placeholder-profile anchor hashes `giza:` rather than `civilist:`, and is left so: profiles are
+keyed by public key, so no duplicate placeholder can come of it, and the library re-anchors a stale
+one. What is left is one unread synthetic event per owner. None of these loses a profile, a key or a
+group. The `aux.db` markers live in `MarmotDeviceGroupBlob`, which arrived at schema 67, so only an
+install of a civil.ist build at 67 to 72 can hold them; a 0.1.0 install at 65 has none.
+`CivilistHostJvmTest` pins each name; `DesktopLegacyLockJvmTest` runs a 0.1.x-style lock holder in a
+JVM of its own and checks civil.ist will not start beside it; `CivilistDatabaseUpgradeJvmTest`
+carries both markers from a v72 `aux.db` through the library's migrations under civil.ist's owners.
+What the library does with the markers is giza-kmp's `HostLegacyMarkersJvmTest`.
 
 **iOS** was last built on a Mac at `ecefcc66` (giza-kmp `57223c5d`), before the bump to `bc0b9563`: `linkDebugFrameworkIosArm64` and an
 unsigned `xcodebuild` of `Civilist.app` both succeed. On a cold checkout with Xcode 26.5, link the
@@ -541,11 +547,6 @@ on a quiet day.
 
 ## Risks and open questions
 
-- **Legacy on-disk names** (Phase 10, "What moved on disk"). The desktop lock, the two `aux.db`
-  markers, the stay-connected preference and the placeholder-anchor input need a giza-kmp seam
-  through which civil.ist names its old spellings, and the library honours or migrates them. The
-  lock and the markers come first: until then an upgrade can skip an owed WAL scrub or forget a
-  link-preview revocation.
 - **A lowercase, dotted name.** `civil.ist` at the start of a sentence, as a file name, and in a
   screen reader ("civil dot ist"?). D4 keeps the dot out of file systems; the screen-reader
   pronunciation is worth a `contentDescription` decision before Phase 4 — it is the first thing

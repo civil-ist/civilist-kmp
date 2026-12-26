@@ -86,7 +86,8 @@ import kotlin.system.exitProcess
 fun main() {
     val rawAppDir = defaultAppDataDir(CivilistHost.desktopDataDirName)
     val profileLock = try {
-        DesktopProfileLock.acquire(rawAppDir)
+        // Takes 0.1.x's .civilist-profile.lock too, so an upgrade never runs beside a 0.1.x process.
+        DesktopProfileLock.acquire(rawAppDir, CivilistHost.legacyNames)
     } catch (e: IllegalStateException) {
         System.err.println(e.message ?: "civil.ist is already running for $rawAppDir")
         exitProcess(1)

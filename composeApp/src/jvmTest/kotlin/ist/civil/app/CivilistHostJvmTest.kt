@@ -43,6 +43,20 @@ class CivilistHostJvmTest {
         }
     }
 
+    /**
+     * The on-disk names civil.ist 0.1.x spelled `civilist` (docs/civilist-fork.md, Phase 10). Each is
+     * what 0.1.x wrote; a typo here is an upgrade that skips an owed WAL scrub, forgets a revoked
+     * link preview, or runs beside a 0.1.x process.
+     */
+    @Test
+    fun `civil_ist honours the on-disk names 0_1 spelled civilist`() {
+        val legacy = CivilistHost.legacyNames
+        assertEquals(listOf(".civilist-profile.lock"), legacy.desktopProfileLockFileNames)
+        assertEquals(listOf("__civilist_wal_scrub__"), legacy.walScrubMarkerOwners)
+        assertEquals(listOf("__civilist_revoked_link_preview__"), legacy.revokedLinkPreviewOwners)
+        assertEquals(listOf("civilist_background"), legacy.androidBackgroundPreferences)
+    }
+
     @Test
     fun `the screens draw in civil_ist's blue`() {
         // docs/civilist-fork.md, D9: the primary is the brand colour itself.

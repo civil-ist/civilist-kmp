@@ -102,9 +102,15 @@ class CivilistDatabaseUpgradeJvmTest {
     }
 
     /** civil.ist 0.1.0's database, as its Room created it, holding one profile and one room. */
-    private fun createCivilistV65() {
-        val database = civilistSchema(65)
-        assertEquals(65, database.getValue("version").jsonPrimitive.int)
+    private fun createCivilistV65() = createCivilist(65)
+
+    /**
+     * civil.ist's database at [version], as its Room created it, holding one profile and one room,
+     * and whatever [more] adds.
+     */
+    private fun createCivilist(version: Int, more: SQLiteConnection.() -> Unit = {}) {
+        val database = civilistSchema(version)
+        assertEquals(version, database.getValue("version").jsonPrimitive.int)
         val connection = BundledSQLiteDriver().open(dbFile.absolutePath)
         try {
             connection.execSQL("BEGIN")
@@ -130,7 +136,8 @@ class CivilistDatabaseUpgradeJvmTest {
                 "ChatRoom",
                 mapOf("id" to ROOM, "userPublicKey" to ALICE, "subject" to "Neighbours"),
             )
-            connection.execSQL("PRAGMA user_version = 65")
+            connection.more()
+            connection.execSQL("PRAGMA user_version = $version")
             connection.execSQL("COMMIT")
         } finally {
             connection.close()
@@ -173,6 +180,55 @@ class CivilistDatabaseUpgradeJvmTest {
     }
 
     /**
+     * The markers civil.ist wrote under its own owners -- a verified WAL scrub owed after an isolated
+     * leave, a revoked link-preview broadcast -- come through the library's migrations where they
+     * were, under civil.ist's owner, for `CivilistHost.legacyNames` to find (giza-kmp #183 reads them
+     * in place and never moves them). The table arrived at 67, so a 0.1.0 install at 65 has none;
+     * this is civil.ist's last standalone schema, 72.
+     *
+     * What the library does with them -- scrubs before clearing, keeps a revoked broadcast from being
+     * rescheduled, registered or sent -- is giza-kmp's `HostLegacyMarkersJvmTest`, on a database
+     * opened with the same names; those paths are internal to the library.
+     */
+    @Test
+    fun `civil_ist's markers come through the migrations under its own owners`() {
+        val walScrub = CivilistHost.legacyNames.walScrubMarkerOwners.single()
+        val revoked = CivilistHost.legacyNames.revokedLinkPreviewOwners.single()
+        createCivilist(72) {
+            execSQL(
+                "INSERT INTO `MarmotDeviceGroupBlob` (`ownerPublicKey`, `name`, `bytes`) VALUES " +
+                    "('$walScrub', '$WAL_SCRUB_NAME', X'01'), ('$revoked', '$REVOKED_NAME', X'01')"
+            )
+        }
+
+        val database: GizaDatabase = getRoomDatabase(
+            Room.databaseBuilder<GizaDatabase>(name = dbFile.absolutePath),
+            DatabaseSecretKeySource.EphemeralForTest,
+        )
+        try {
+            runBlocking { assertEquals(ALICE, database.profileDao().getProfileByPublicKey(ALICE)?.publicKey) }
+        } finally {
+            database.close()
+        }
+
+        val connection = BundledSQLiteDriver().open(dbFile.absolutePath)
+        try {
+            assertEquals(librarySchemas.keys.max(), connection.scalarInt("PRAGMA user_version"))
+            for ((owner, name) in listOf(walScrub to WAL_SCRUB_NAME, revoked to REVOKED_NAME)) {
+                assertEquals(
+                    1,
+                    connection.scalarInt(
+                        "SELECT COUNT(*) FROM `MarmotDeviceGroupBlob` WHERE `ownerPublicKey` = '$owner' AND `name` = '$name'"
+                    ),
+                    "$owner/$name",
+                )
+            }
+        } finally {
+            connection.close()
+        }
+    }
+
+    /**
      * The last schema civil.ist shipped on its own is the library's schema of the same number, table
      * for table: the two were kept 1:1 (CLAUDE.md), so the library's migrations above it are civil.ist's.
      */
@@ -191,5 +247,9 @@ class CivilistDatabaseUpgradeJvmTest {
         const val ALICE = "a1ce000000000000000000000000000000000000000000000000000000000000"
         const val PROFILE_EVENT = "e0e0000000000000000000000000000000000000000000000000000000000000"
         const val ROOM = "0000000000000000000000000000000000000000000000000000000000000001"
+
+        /** The names the library's MarmotEngine and LinkPreviewSettingsStore give these markers. */
+        const val WAL_SCRUB_NAME = "pending_isolated_leave_wal_scrub"
+        const val REVOKED_NAME = "link_preview_revoked:e1e1000000000000000000000000000000000000000000000000000000000000"
     }
 }
