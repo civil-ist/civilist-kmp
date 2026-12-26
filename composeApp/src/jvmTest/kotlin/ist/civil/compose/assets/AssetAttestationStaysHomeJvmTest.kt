@@ -2,32 +2,32 @@ package ist.civil.compose.assets
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import ist.civil.compose.database.CivilistDatabase
+import mobi.giza.compose.database.GizaDatabase
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
-import ist.civil.compose.database.builder.getRoomDatabase
-import ist.civil.compose.database.model.ChatRoom
-import ist.civil.compose.database.model.NostrEvent
-import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.exceptions.LocalOnlyEventException
-import ist.civil.compose.identity.Identity
-import ist.civil.compose.managers.FrostSigningManager
-import ist.civil.compose.nostr.MarmotDirectMessage
+import mobi.giza.compose.exceptions.LocalOnlyEventException
+import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.managers.FrostSigningManager
+import mobi.giza.compose.nostr.MarmotDirectMessage
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import java.io.File
 import kotlin.test.assertTrue
-import ist.civil.compose.network.dto.RelayDTO
-import ist.civil.compose.network.relays.RelayPool
-import ist.civil.compose.network.sockets.NostrSocketClient
-import ist.civil.compose.network.sockets.NostrSocketClientFactory
-import ist.civil.compose.network.sockets.SocketConnectionClosedCallback
-import ist.civil.compose.network.sockets.SocketConnectionOpenedCallback
-import ist.civil.compose.network.sockets.SocketConnectionReopenedCallback
-import ist.civil.compose.network.sockets.buildNostrEVENTMessage
-import ist.civil.compose.repository.CachingImportRepository
+import mobi.giza.compose.network.dto.RelayDTO
+import mobi.giza.compose.network.relays.RelayPool
+import mobi.giza.compose.network.sockets.NostrSocketClient
+import mobi.giza.compose.network.sockets.NostrSocketClientFactory
+import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
+import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
+import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
+import mobi.giza.compose.network.sockets.buildNostrEVENTMessage
+import mobi.giza.compose.repository.CachingImportRepository
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,10 +46,19 @@ import kotlinx.serialization.json.jsonObject
  * it. Each refuses, out loud, and nothing reaches a socket.
  */
 class AssetAttestationStaysHomeJvmTest {
+    init {
+        // What every civil.ist process does, through GizaRuntime: the library's send paths read the
+        // process's extensions, and civil.ist's say kind 30450 is local-only. The same value every
+        // time, so installing it here changes nothing another test in this process could see.
+        mobi.giza.compose.extension.HostExtensions.install(
+            mobi.giza.compose.extension.GizaExtensions(ist.civil.compose.nostr.LocalOnlyKinds.HOST_KINDS),
+        )
+    }
+
     private val productDb: CivilistProductDatabase =
         getProductRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistProductDatabase>())
-    private val auxDb: CivilistDatabase =
-        getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
+    private val auxDb: GizaDatabase =
+        getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
 
     @AfterTest
     fun closeDb() {
@@ -124,14 +133,16 @@ class AssetAttestationStaysHomeJvmTest {
 
     /**
      * The NIP-17 sender and the Marmot sender need a live room and group to call, so their refusal
-     * is checked where it stands: if either line goes, this fails and says which.
+     * is checked where it stands, in the library this build pins (the giza-kmp submodule): if either
+     * line goes, this fails and says which.
      */
     @Test
     fun `the NIP-17 and Marmot senders refuse it first`() {
-        val root = File("src/commonMain/kotlin/ist/civil/compose")
+        val root = listOf("../giza-kmp", "giza-kmp").map { File(it, "giza-core/src/commonMain/kotlin/mobi/giza/compose") }
+            .first { it.isDirectory }
         for ((path, expected) in listOf(
-            "database/repository/DatabaseChatRepository.kt" to """LocalOnlyKinds.refuse(current.kind, "a gift wrap")""",
-            "database/dao/MarmotOutboundDao.kt" to """LocalOnlyKinds.refuse(marmotInnerEvent.kind, "a Marmot message")""",
+            "database/repository/DatabaseChatRepository.kt" to """refuseLocalOnly(current.kind, "a gift wrap")""",
+            "database/dao/MarmotOutboundDao.kt" to """refuseLocalOnly(marmotInnerEvent.kind, "a Marmot message")""",
         )) {
             val count = Regex(Regex.escape(expected)).findAll(root.resolve(path).readText()).count()
             assertTrue(count >= 1, "$path no longer refuses a local-only kind")

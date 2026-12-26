@@ -1,8 +1,4 @@
-[submodule "lightning-kmp-app"]
-	path = lightning-kmp-app
-	url = https://github.com/kngako/lightning-kmp-app.git
-	branch = master
-[submodule "libtorrent-kmp"]
-	path = libtorrent-kmp
-	url = https://github.com/civil-ist/libtorrent-kmp.git
-	branch = webtorrent-libtorrent-2.1
+[submodule "giza-kmp"]
+	path = giza-kmp
+	url = https://github.com/civil-ist/giza-kmp.git
+	branch = giza

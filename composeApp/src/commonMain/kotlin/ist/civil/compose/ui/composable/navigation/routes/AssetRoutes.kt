@@ -1,6 +1,7 @@
 package ist.civil.compose.ui.composable.navigation.routes
 
 import kotlinx.serialization.Serializable
+import mobi.giza.compose.ui.composable.navigation.routes.Route
 
 /** A person's register of assets (docs/asset-management.md). */
 @Serializable

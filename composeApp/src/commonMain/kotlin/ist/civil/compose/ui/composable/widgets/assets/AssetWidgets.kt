@@ -18,13 +18,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ist.civil.compose.assets.AttestationStatus
 import ist.civil.compose.assets.Money
-import ist.civil.compose.resources.Res
-import ist.civil.compose.resources.asset_status_changed
-import ist.civil.compose.resources.asset_status_mismatch
-import ist.civil.compose.resources.asset_status_not_signed
-import ist.civil.compose.resources.asset_status_signed
-import ist.civil.compose.ui.composable.widgets.Decorative
-import ist.civil.compose.ui.theme.spacing
+import ist.civil.app.resources.Res
+import ist.civil.app.resources.asset_status_changed
+import ist.civil.app.resources.asset_status_mismatch
+import ist.civil.app.resources.asset_status_not_signed
+import ist.civil.app.resources.asset_status_signed
+import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.ui.theme.spacing
 import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.stringResource
 

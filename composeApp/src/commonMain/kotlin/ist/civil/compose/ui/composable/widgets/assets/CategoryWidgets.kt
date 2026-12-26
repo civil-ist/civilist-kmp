@@ -27,14 +27,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ist.civil.compose.assets.CategoryCount
 import ist.civil.compose.assets.TreeRow
-import ist.civil.compose.resources.Res
-import ist.civil.compose.resources.asset_count_direct_and_total
-import ist.civil.compose.resources.asset_count_here
-import ist.civil.compose.resources.asset_count_units
-import ist.civil.compose.resources.asset_counts_described
-import ist.civil.compose.resources.cancel
-import ist.civil.compose.resources.category_pick_done
-import ist.civil.compose.ui.theme.spacing
+import ist.civil.app.resources.Res
+import ist.civil.app.resources.asset_count_direct_and_total
+import ist.civil.app.resources.asset_count_here
+import ist.civil.app.resources.asset_count_units
+import ist.civil.app.resources.asset_counts_described
+import ist.civil.app.resources.cancel
+import ist.civil.app.resources.category_pick_done
+import mobi.giza.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 

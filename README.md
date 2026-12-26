@@ -8,13 +8,17 @@ says about itself, each signed by a quorum of its members. civil.ist keeps no wa
 ([docs/giza-wallet-removal.md](docs/giza-wallet-removal.md)).
 
 It is a Kotlin Multiplatform app with a Compose Multiplatform UI, built for Android, iOS and
-desktop (JVM).
+desktop (JVM). Its engine and screens are [giza-kmp](https://github.com/civil-ist/giza-kmp)'s,
+built as a library from the `giza-kmp` submodule; this repository holds what makes the app
+civil.ist: its name, its colours, its launchers and its release identity.
 
 ## civil.ist, Giza and Bennu
 
-civil.ist is a fork of [Giza](https://github.com/civil-ist/giza-kmp), which is a fork of
+civil.ist began as a fork of [Giza](https://github.com/civil-ist/giza-kmp), which is a fork of
 [Bennu](https://code.sigidli.com/machankura/bennu-kmp), and all three still speak the same
-protocol. A group can have members on any of them, and a Giza or Bennu recovery code or phrase
+protocol. It no longer carries its own copy of Giza's code: Giza's code became the library
+civil.ist, Curare and Mantra build on (giza-kmp's `docs/giza-library.md`), and civil.ist was the
+first to adopt it. A group can have members on any of them, and a Giza or Bennu recovery code or phrase
 restored in civil.ist opens the same profile; the groups see it as a new device. The apps
 install side by side, each with its own data: civil.ist is `ist.civil.android`, `ist.civil.ios`
 and, on the desktop, its own data directory and installers.
@@ -46,8 +50,8 @@ Gradle's daemon has to run on Java 21. [gradle/gradle-daemon-jvm.properties](gra
 makes Gradle pick it whatever `java` is on the path. In Android Studio, set Settings → Build,
 Execution, Deployment → Build Tools → Gradle → Gradle JDK to 21 as well.
 
-Clone with submodules. The app builds against `lightning-kmp-app` as a composite build, and that
-repository nests its own builds down to `secp256k1-kmp`:
+Clone with submodules. The app builds against `giza-kmp` as a composite build, which brings its
+own: `libtorrent-kmp`, and `lightning-kmp-app`, which nests builds down to `secp256k1-kmp`:
 
 ```bash
 git clone --recursive https://github.com/civil-ist/civilist-kmp.git
@@ -59,17 +63,15 @@ In an existing clone, or in a git worktree, which does not get submodules automa
 git submodule update --init --recursive
 ```
 
-Each of the five nested Gradle builds needs a `local.properties` that points at the Android SDK.
-The file is gitignored, so create it in each one:
+Point Gradle at the Android SDK. `ANDROID_HOME` covers every nested build at once:
 
 ```bash
-for d in . lightning-kmp-app \
-         lightning-kmp-app/experimental/lightning-kmp \
-         lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp \
-         lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp/experimental/secp256k1-kmp; do
-  echo "sdk.dir=$HOME/Android/Sdk" > "$d/local.properties"
-done
+export ANDROID_HOME=$HOME/Android/Sdk
 ```
+
+The first build compiles libtorrent's natives, OpenSSL and Boost from source for every Android
+ABI, and resolves quartz, marmot-kmp, mls-kmp and crypto-kmp through Magpie, so it needs the
+network and takes a while.
 
 Then build each target (on Windows, use `gradlew.bat`):
 
@@ -87,28 +89,33 @@ packaged.
 ```
 
 ```bash
+./gradlew :giza-kmp:giza-core:jvmTest :giza-kmp:giza-ui:jvmTest
+```
+
+```bash
 ./gradlew check
 ```
 
-`check` also runs the Material Design 3 audit, `docs/scripts/m3-audit.sh`. It fails a build that
-adds hardcoded spacing or colours, title-case strings, or touch targets under 48dp. [CLAUDE.md](CLAUDE.md)
-lists the UI conventions the audit enforces. It runs the brand audit too, which fails on Giza or
-Bennu named in the code outside a comment, unless the line is protocol and says so.
+`check` runs civil.ist's three audits: the brand audit over its own code; the asset audit, which
+fails on any path an asset attestation could take off the device; and the library-sync audit, which
+fails when `gradle/magpie.lock` or `gradle/libs.versions.toml` differs from the submodule's.
+The Material Design, wallet and Marmot audits belong to the library and run in giza-kmp's CI.
 
 ## Layout
 
-- [composeApp](./composeApp/src) is the shared app. `commonMain` holds most of the code, and
-  `androidMain`, `iosMain` and `jvmMain` hold each platform's own parts.
-- [civilist-marmot-core](./civilist-marmot-core/src) is the shared Marmot protocol and verification
-  module synced from `giza-kmp`: governed commits, room identity, keyed-room paths, and
-  retained-epoch checks. See [its module note](docs/marmot-core.md). The canonical headless agent
-  bridge daemon (`:giza-agent-bridge`) lives only in `giza-kmp`; see
-  [the bridge and Hermes operations note](docs/agent-bridge-and-hermes.md).
+- [composeApp](./composeApp/src) is the app: `CivilistHost` (its name, client tags, NIP-46
+  metadata and desktop data directory), `CivilistApp` (the runtime with civil.ist's extensions),
+  `CivilistColorSchemes` (the six blue schemes), the register of assets with its own database
+  ([docs/asset-management.md](docs/asset-management.md)), the Android
+  `Application` and activity, the desktop `Main.kt` and iOS's `MainViewController.kt`, and the
+  icons and release configuration.
+- [giza-kmp](https://github.com/civil-ist/giza-kmp) is a submodule, pinned to a commit of its
+  `giza` branch: `giza-core` is the engine, `giza-ui` the screens. Moving it is a commit here, and
+  `gradle/magpie.lock` and `gradle/libs.versions.toml` move with it. Its CI builds civil.ist against
+  each of its PRs.
 - [iosApp](./iosApp) is the iOS entry point.
-- [lightning-kmp-app](https://github.com/kngako/lightning-kmp-app) is a submodule. civil.ist takes
-  only its key and preference storage from it, and the threshold crypto (FROST, ChillDKG) from
-  the bitcoin-kmp fork it carries.
-- [docs](docs/README.md) holds the design notes.
+- [docs](docs/README.md) holds the design notes. Those that describe the engine and screens were
+  written while the code lived here; the current ones are giza-kmp's.
 
 ## License
 

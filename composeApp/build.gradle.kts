@@ -1,15 +1,24 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// The library's modules, as coordinates the composite build substitutes with giza-kmp's projects
+// (settings.gradle.kts). The version is giza-kmp's own, `giza.version`; a published build will name a
+// release here instead (giza-kmp's docs/library/adopting.md, "Which route").
+val gizaVersion = providers.gradleProperty("giza.version").get()
+val gizaCore = "mobi.giza:giza-core:$gizaVersion"
+val gizaUi = "mobi.giza:giza-ui:$gizaVersion"
+
 plugins {
     alias(libs.plugins.androidApplication)
+    // civil.ist's own database, CivilistProductDatabase: the register of assets
+    // (docs/asset-management.md). The library's database takes no host tables (D4).
     alias(libs.plugins.androidx.room3)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.composeHotReload)
     alias(libs.plugins.kotlinPluginSerialization)
-    alias(libs.plugins.ksp)
     // No sqldelight plugin here on purpose. The fr.acinq.phoenix.db.sqldelight databases this
     // module used to generate are the same three lightning-kmp-app's :library generates from an
     // identical copy of the .sq sources, and nothing under mobi.giza touches them. Generating
@@ -42,6 +51,11 @@ kotlin {
             iosTarget.binaries.framework {
                 baseName = "ComposeApp"
                 isStatic = true
+                // iOSApp.swift calls PlatformNotifier_iosKt, BackgroundSync_iosKt and
+                // NostrConnectDeepLinks_iosKt, which live in giza-core (giza-kmp's
+                // docs/library/adopting.md, step 3).
+                export(gizaCore)
+                export(gizaUi)
             }
             if (iosTarget.name == "iosSimulatorArm64") {
                 val xcodeDevDir = runCatching {
@@ -65,108 +79,35 @@ kotlin {
     
     sourceSets {
         androidMain.dependencies {
-            // The android secp256k1 natives. Nothing pulls these in transitively: lightning-kmp-core
-            // publishes no android variant, so the android target resolves it to the jvm one, which
-            // asks for secp256k1-kmp-jni-jvm and gets desktop .so/.dylib/.dll files that cannot load
-            // on a device. The app has to name the android artifact itself.
-            //
-            // Resolved from source via the composite build, not from Maven Central -- bitcoin-kmp's
-            // settings.gradle.kts substitutes this coordinate for secp256k1-kmp's :jni:android. That
-            // matters: the stock artifact has no ChillDKG module, so ChillDKG would compile and then
-            // fail with UnsatisfiedLinkError. The version is never resolved; substitution matches on
-            // group:name.
+            // The android secp256k1 natives must still be named by the app that packages them.
             implementation("fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.24.0")
-
             implementation(libs.androidx.activity.compose)
-
-            // The periodic background sync (docs/notifications-and-background-sync.md, Phase 10):
-            // WorkManager reschedules itself across reboots and respects Doze, which a hand-made
-            // alarm would have to relearn.
             implementation(libs.androidx.work.runtime)
             implementation(libs.compose.uiToolingPreview)
-
-            implementation(libs.sqldelight.android.driver)
-            implementation(libs.zxing.android.embedded)
         }
         commonMain.dependencies {
-            implementation(libs.androidx.datastore)
-            implementation(libs.androidx.datastore.preferences)
-
-            implementation(libs.androidx.lifecycle.viewmodelCompose)
-            implementation(libs.androidx.lifecycle.runtimeCompose)
-
-            implementation(libs.androidx.room3.runtime)
-            implementation(libs.androidx.sqlite.bundled)
-
-            implementation(libs.coil.compose)
-            implementation(libs.coil.network.ktor3)
-
+            // The library, from the giza-kmp submodule by the substitution in settings.gradle.kts:
+            // giza-ui, and giza-core through it. What is left here is the app -- launchers,
+            // CivilistHost, the blue schemes, release identity.
+            implementation(gizaUi)
+            implementation(gizaCore)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
-            implementation(libs.compose.material3.adaptive)
-            implementation(libs.compose.material3.adaptive.navigation.suite)
-            implementation (libs.compose.material.icons.core)
-            implementation (libs.compose.material.icons.extended)
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
-            implementation(libs.compose.uiToolingPreview)
-
-
-            implementation(libs.kermit)
-
-            implementation(libs.kotlinx.datetime)
-            implementation(libs.kotlinx.serialization.json)
-            implementation(libs.kotlinx.serialization.cbor)
-
-
-            implementation(libs.ktor.client.core)
-            implementation(libs.ktor.client.cio)
-            implementation(libs.ktor.client.websockets)
-            implementation(libs.ktor.server.cio)
-            implementation(libs.ktor.server.websockets)
-            implementation(libs.filekit.dialogs.compose)
-            implementation(libs.ktor.serialization.kotlinx.json)
-
-
-
-
-            // resolved via the lightning-kmp-app composite build (see settings.gradle.kts)
-            implementation("fr.acinq.phoenix:lightning-kmp-app:1.0.0")
-
-            // resolved via the libtorrent-kmp composite build (see settings.gradle.kts):
-            // files in chat over WebTorrent, docs/p2p-media-webtorrent.md
-            implementation("ac.cinema.libtorrent:libtorrent-kmp:0.1.0")
-
             implementation(libs.navigation.compose)
-
-            implementation(libs.okio)
-
-            implementation(libs.qrose)
-
-            implementation(libs.sqldelight.runtime)
-            implementation(libs.sqldelight.coroutines.extensions)
-
-            implementation(projects.civilistMarmotCore)
-            implementation(libs.vitorpamplona.quartz)
-
-            // The Marmot engine, which quartz 2.3.0 dropped: the three processors, the
-            // MLS group manager and its store, convergence, the publish gate, the app
-            // components and the KeyPackage managers. quartz keeps the event classes --
-            // KeyPackageEvent, WelcomeEvent, GroupEvent, the MIP-05 push events -- and
-            // marmot-kmp imports those from it, so the two halves are declared together.
-            // docs/marmot-kmp.md.
-            implementation(libs.vitorpamplona.marmot)
-
-            // The RFC 9420 engine under it, which reads and writes the group state blob
-            // in ChatRoom.mlsGroupState. Transitive through marmot's `api`, and named
-            // here because MlsGroup, MlsGroupState and the TLS codec are the app's own
-            // imports in 80 places.
-            implementation(libs.vitorpamplona.mls)
-
-            // The primitives under both. Transitive as well; named for the 27 places the
-            // app reaches for Ed25519, X25519, RandomInstance and sha256 directly.
-            implementation(libs.vitorpamplona.crypto)
+            implementation(libs.androidx.room3.runtime)
+            implementation(libs.androidx.sqlite.bundled)
+            implementation(libs.androidx.lifecycle.viewmodelCompose)
+            implementation(libs.androidx.lifecycle.runtimeCompose)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.compose.material.icons.extended)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
+            implementation(libs.kermit)
+            // the launchers still build PhoenixGlobal until giza-library Phase 1
+            implementation("fr.acinq.phoenix:lightning-kmp-app:1.0.0")
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
@@ -183,26 +124,21 @@ kotlin {
             // version as the rest of Compose Multiplatform; test-only.
             implementation(compose.desktop.uiTestJUnit4)
             implementation(libs.kotlin.testJunit)
+            // CivilistDatabaseUpgradeJvmTest builds civil.ist's v65 aux.db on a bare connection.
+            implementation(libs.androidx.sqlite.bundled)
+            // The asset tests' preferences, as the engine's own tests make them.
+            implementation(libs.androidx.datastore.preferences)
         }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
-
-            // Native Win32 Kernel32.MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-            // for crash-durable atomic DEK and migration-anchor replacement on Windows desktop.
-            implementation(libs.jna.platform)
-            // Argon2id KDF matching pinned JvmKeyStore so DesktopKeyStoreBootstrap can durably
-            // initialize keystore.properties (salt + wrapped keys) via no-follow atomic writes
-            // before JvmKeyStore.unlock runs.
-            implementation(libs.bouncycastle.prov)
-
-            // The jvm counterpart to sqldelight-android-driver / -native-driver above.
-            implementation(libs.sqldelight.sqlite.driver)
         }
         // Only exists when the ios targets above were declared; the default hierarchy template
         // creates this source set from them.
         if (org.gradle.internal.os.OperatingSystem.current().isMacOsX) {
             iosMain.dependencies {
+                api(gizaCore)
+                api(gizaUi)
                 implementation(libs.sqldelight.native.driver)
 
                 // CIO has no TLS implementation on native ("TLS sessions are not
@@ -262,12 +198,9 @@ android {
         buildConfig = true
     }
     defaultConfig {
-        // The store identity and the namespace are one value, but for this commit: the
-        // civil.ist fork moves the store identity ahead of the sources (docs/civilist-fork.md,
-        // Phase 2), and `namespace` -- the package of `R` and `BuildConfig`, and what the
-        // manifest's relative `android:name=".CivilistApplication"` resolves against -- follows
-        // with the sources in Phase 3. They were split the same way for one commit of the Giza
-        // fork, and when the app was com.it.curated.
+        // The store identity and the namespace are one value, `ist.civil.android`
+        // (docs/civilist-fork.md, Phases 2 and 3). Never change it: it is what an installed
+        // civil.ist upgrades over.
         applicationId = "ist.civil.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
@@ -278,6 +211,8 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Extra DM relays baked into a build (docs/civilist-fork.md, Phase 6), handed to the
+        // library as CivilistHost's dmRelayOverrides by CivilistApplication.
         val dmRelays = providers.gradleProperty("civilist.dmRelays")
             .orElse(providers.environmentVariable("CIVILIST_DM_RELAYS"))
             .orElse("")
@@ -289,6 +224,7 @@ android {
             .replace("\r", "")
             .replace("\n", "")
         buildConfigField("String", "CIVILIST_DM_RELAYS", "\"$escapedDmRelays\"")
+
     }
     // The upload key, from outside the repository: gradle properties (~/.gradle/gradle.properties,
     // or -P on the command line) or the environment, under the names below. Without them a
@@ -363,7 +299,10 @@ dependencies {
         add("kspIosArm64", libs.androidx.room3.compiler)
     }
     add("kspJvm", libs.androidx.room3.compiler)
-    // Add any other platform target you use in your project, for example kspDesktop
+}
+
+room3 {
+    schemaDirectory("$projectDir/schemas")
 }
 
 /**
@@ -376,204 +315,55 @@ dependencies {
  * changes nothing here (docs/giza-rebrand.md, D6).
  */
 compose.resources {
-    packageOfResClass = "ist.civil.compose.resources"
+    // The library's catalogue is giza-ui's, under mobi.giza.compose.resources; the app's own --
+    // the braces the desktop window and tray show -- is here.
+    packageOfResClass = "ist.civil.app.resources"
 }
 
-room3 {
-    schemaDirectory("$projectDir/schemas")
-}
 
 /**
- * The Material Design conformance audit, as a build task.
- *
- * `docs/scripts/m3-audit.sh --check` counts what the phases in
- * docs/material-design-conformance.md drove to zero -- hardcoded colours, dp literals in
- * spacing positions, bare `.clickable`, title case, untriaged `contentDescription = null`
- * -- and exits 1 when one of them has come back. It also holds two floors, for the
- * adaptive and navigation work, which regress by being *removed*.
- *
- * Wired into `check` rather than left as a script somebody remembers to run: the whole
- * point of a budget is that it is enforced at the moment the number moves, and a number
- * that is only checked when a person thinks to look is a number that drifts.
- *
- * It reads the source tree with grep and needs no gradle, no android SDK and no
- * submodules, so it is also the one part of this build that a bare CI runner can do.
- */
-val m3Audit = tasks.register("m3Audit") {
-    group = "verification"
-    description = "Checks the Material Design conformance budgets in docs/material-design-conformance.md."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/m3-audit.sh").asFile
-    val uiSources = rootProject.layout.projectDirectory
-        .dir("composeApp/src/commonMain/kotlin/ist/civil/compose/ui")
-    val projectDirectory = rootProject.layout.projectDirectory.asFile
-
-    inputs.file(script).withPropertyName("auditScript")
-    inputs.dir(uiSources).withPropertyName("uiSources")
-    // No outputs, so this would run every time. A marker file is what makes it
-    // up-to-date-able, and it is the only thing the task writes.
-    val marker = layout.buildDirectory.file("m3-audit/passed.txt")
-    outputs.file(marker)
-
-    doLast {
-        // Windows has no bash unless somebody installed one. Skipping loudly beats
-        // failing a build for a reason that has nothing to do with the change under it;
-        // the CI runner and every developer machine here are unix.
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("m3Audit: no bash found, skipping. Run docs/scripts/m3-audit.sh --check by hand.")
-            marker.get().asFile.apply { parentFile.mkdirs() }.writeText("skipped: no bash\n")
-            return@doLast
-        }
-
-        val result = providers.exec {
-            commandLine(bash, script.absolutePath, "--check")
-            workingDir = projectDirectory
-            isIgnoreExitValue = true
-        }
-        val text = result.standardOutput.asText.get()
-        val exit = result.result.get().exitValue
-        logger.lifecycle(text)
-        if (exit != 0) {
-            throw GradleException(
-                "Material Design conformance budgets exceeded. See the report above and " +
-                    "docs/material-design-conformance.md."
-            )
-        }
-        marker.get().asFile.apply { parentFile.mkdirs() }.writeText(text)
-    }
-}
-
-tasks.named("check") { dependsOn(m3Audit) }
-
-/**
- * Bennu named only in comments (docs/giza-rebrand.md, Phase 6), and Giza only in comments or
- * under a `brand-exempt:` comment that says why the string is protocol (docs/civilist-fork.md,
- * Phase 6). The `bennu/` derivation tags that were also allowed were all the wallets', and went
- * with them (docs/giza-wallet-removal.md). Anything else is a leftover of a fork, or a string
- * that came in with a fix taken from Giza or Bennu, and fails `check` before it ships.
- *
- * Reads tracked files with git grep, so it has no inputs gradle could track; it is cheap
- * enough to run every time.
+ * civil.ist's own name rules over civil.ist's own code (docs/scripts/brand-audit.sh): Bennu only in
+ * comments, Giza only in a comment or a `brand-exempt:` block. The library's code is giza-kmp's, and
+ * its own brand audit -- which fails on any app's name in library code -- runs in its CI.
  */
 val brandAudit = tasks.register("brandAudit") {
     group = "verification"
-    description = "Checks that the pre-fork names appear only in comments, or as protocol that says so."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/brand-audit.sh").asFile
-    val projectDirectory = rootProject.layout.projectDirectory.asFile
-
-    doLast {
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("brandAudit: no bash found, skipping. Run docs/scripts/brand-audit.sh --check by hand.")
-            return@doLast
-        }
-        val result = providers.exec {
-            commandLine(bash, script.absolutePath, "--check")
-            workingDir = projectDirectory
-            isIgnoreExitValue = true
-        }
-        logger.lifecycle(result.standardOutput.asText.get())
-        if (result.result.get().exitValue != 0) {
-            throw GradleException("A pre-fork name appears outside a comment. See the report above.")
-        }
-    }
+    description = "Checks that civil.ist's own code names the apps it was forked from only where allowed."
+    bashCheck("docs/scripts/brand-audit.sh", "civil.ist's code names an app it was forked from. See the report above.")
 }
-
 tasks.named("check") { dependsOn(brandAudit) }
 
 /**
- * That the wallets stay removed (docs/giza-wallet-removal.md, Phase 8): no retired wallet
- * kind in the app's code, no lightning-kmp import, no file named for a wallet's pieces, and
- * no amount in sats in the strings. A fix taken from Bennu that brings a wallet back fails
- * `check` before it ships, as a Bennu string does under [brandAudit].
+ * That this build resolves what the library was built and tested against: gradle/magpie.lock and
+ * gradle/libs.versions.toml are the submodule's, byte for byte (giza-kmp's docs/library/adopting.md,
+ * step 1). A submodule bump that leaves either behind fails here rather than as a link error.
  */
-val walletAudit = tasks.register("walletAudit") {
+val librarySyncAudit = tasks.register("librarySyncAudit") {
     group = "verification"
-    description = "Checks that no wallet has come back."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/wallet-audit.sh").asFile
-    val projectDirectory = rootProject.layout.projectDirectory.asFile
-
-    doLast {
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("walletAudit: no bash found, skipping. Run docs/scripts/wallet-audit.sh --check by hand.")
-            return@doLast
-        }
-        val result = providers.exec {
-            commandLine(bash, script.absolutePath, "--check")
-            workingDir = projectDirectory
-            isIgnoreExitValue = true
-        }
-        logger.lifecycle(result.standardOutput.asText.get())
-        if (result.result.get().exitValue != 0) {
-            throw GradleException("A wallet has come back. See the report above.")
-        }
-    }
+    description = "Checks that the Magpie lock and the version catalogue match the giza-kmp submodule's."
+    bashCheck("docs/scripts/library-sync-audit.sh", "The Magpie lock or the catalogue has drifted from giza-kmp's. See the report above.")
 }
-
-tasks.named("check") { dependsOn(walletAudit) }
+tasks.named("check") { dependsOn(librarySyncAudit) }
 
 /**
- * That an asset attestation stays on the device (docs/asset-management.md, Phase 3): nothing under
- * assets/ imports the network, AssetAttestation is named only where the register is kept and shown,
- * and the attestation's kind is spelled only in LocalOnlyKinds. A path that would send one fails
- * `check` before it ships.
+ * That an asset attestation never leaves the device (docs/asset-management.md, Phase 3): no network
+ * import under assets/, AssetAttestation named only where the register lives, and kind 30450 spelled
+ * only in LocalOnlyKinds.
  */
 val assetAudit = tasks.register("assetAudit") {
     group = "verification"
-    description = "Checks that an asset attestation has no way off the device."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/asset-audit.sh").asFile
-    val projectDirectory = rootProject.layout.projectDirectory.asFile
-
-    doLast {
-        if (!script.isFile) {
-            throw GradleException("Missing asset audit script: ${script.absolutePath}")
-        }
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-            ?: throw GradleException("assetAudit requires bash at /bin/bash or /usr/bin/bash")
-        val result = providers.exec {
-            commandLine(bash, script.absolutePath, "--check")
-            workingDir = projectDirectory
-            isIgnoreExitValue = true
-        }
-        logger.lifecycle(result.standardOutput.asText.get())
-        val err = result.standardError.asText.get()
-        if (err.isNotBlank()) logger.error(err)
-        if (result.result.get().exitValue != 0) {
-            throw GradleException("An asset attestation has a way off the device. See the report above.")
-        }
-    }
+    description = "Checks that an asset attestation has no path off the device."
+    bashCheck("docs/scripts/asset-audit.sh", "An asset attestation has a path off the device. See the report above.")
 }
-
 tasks.named("check") { dependsOn(assetAudit) }
 
-/**
- * That the Marmot engine stays marmot-kmp's (docs/marmot-kmp.md, Phase 7): no import of a
- * class quartz 2.3.0 dropped. quartz keeps the event classes -- `KeyPackageEvent`,
- * `WelcomeEvent`, `GroupEvent`, the MIP-05 push events -- and those are not reported; the
- * engine around them is not quartz's at any version the app can resolve, so an import of
- * it does not compile here anyway.
- *
- * It is in `check` for the same reason [brandAudit] is: the fork cherry-picks from a
- * Bennu that is still on quartz 1.15.2 with the engine inside it, and every line this
- * guards is a line such a pick will conflict in. The audit is what turns "resolve it by
- * re-running the rule" from advice into a build failure if somebody doesn't.
- */
-val marmotAudit = tasks.register("marmotAudit") {
-    group = "verification"
-    description = "Checks that the Marmot engine still comes from marmot-kmp."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/marmot-kmp-imports.sh").asFile
+fun Task.bashCheck(scriptPath: String, failure: String) {
+    val script = rootProject.layout.projectDirectory.file(scriptPath).asFile
     val projectDirectory = rootProject.layout.projectDirectory.asFile
-
     doLast {
         val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
         if (bash == null) {
-            logger.warn("marmotAudit: no bash found, skipping. Run docs/scripts/marmot-kmp-imports.sh --check by hand.")
+            logger.warn("$name: no bash found, skipping. Run $scriptPath --check by hand.")
             return@doLast
         }
         val result = providers.exec {
@@ -582,46 +372,9 @@ val marmotAudit = tasks.register("marmotAudit") {
             isIgnoreExitValue = true
         }
         logger.lifecycle(result.standardOutput.asText.get())
-        if (result.result.get().exitValue != 0) {
-            throw GradleException("quartz's Marmot engine is back. See the report above, and docs/marmot-kmp.md.")
-        }
+        if (result.result.get().exitValue != 0) throw GradleException(failure)
     }
 }
-
-tasks.named("check") { dependsOn(marmotAudit) }
-
-/**
- * The catalogue and gradle/magpie.lock agree: every version of a group Magpie serves is
- * `strictly`, and has a lock line for each target. A frozen lock only notices at resolution
- * time, on the targets the machine resolves, so a bump made on Linux would leave the iOS lines
- * out and only a mac would find out. docs/quartz-mls-marmot-update.md, Phase 7.
- */
-val magpieLockAudit = tasks.register("magpieLockAudit") {
-    group = "verification"
-    description = "Checks that every Magpie-served catalogue version is strict and in gradle/magpie.lock."
-
-    val script = rootProject.layout.projectDirectory.file("docs/scripts/magpie-lock-audit.sh").asFile
-    val projectDirectory = rootProject.layout.projectDirectory.asFile
-
-    doLast {
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("magpieLockAudit: no bash found, skipping. Run docs/scripts/magpie-lock-audit.sh --check by hand.")
-            return@doLast
-        }
-        val result = providers.exec {
-            commandLine(bash, script.absolutePath, "--check")
-            workingDir = projectDirectory
-            isIgnoreExitValue = true
-        }
-        logger.lifecycle(result.standardOutput.asText.get())
-        if (result.result.get().exitValue != 0) {
-            throw GradleException("The catalogue and gradle/magpie.lock disagree. See the report above, and docs/quartz-mls-marmot-update.md.")
-        }
-    }
-}
-
-tasks.named("check") { dependsOn(magpieLockAudit) }
 
 compose.desktop {
     application {
@@ -723,6 +476,11 @@ private fun splitShellArgs(raw: String): List<String> {
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    // The library's exported Room schemas, which CivilistDatabaseUpgradeJvmTest migrates up to.
+    val librarySchemaDir = rootProject.layout.projectDirectory
+        .dir("giza-kmp/giza-core/schemas/mobi.giza.compose.database.GizaDatabase")
+    inputs.dir(librarySchemaDir).withPropertyName("librarySchemaDir").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("civilist.librarySchemaDir", librarySchemaDir.asFile.absolutePath)
     // Public GitHub Actions runners have 4 vCPUs / 16 GB RAM; private runners have 2 vCPUs / 7 GB RAM.
     // Halving availableProcessors() avoids CPU/IO oversubscription across concurrent Dispatchers.IO
     // and SQLite pools on 4-vCPU CI runners (2 forks on 4-vCPU runners, capped at 4 on 8+ core hosts).
@@ -750,11 +508,22 @@ tasks.register<JavaExec>("runUiDriver") {
     }
 }
 
-// P2pDeviceDriverJvmTest runs against the devices these name (docs/p2p-media-webtorrent.md,
-// Phase 9). Declared as inputs, so a run against other devices is not taken for an earlier one.
-tasks.withType<Test>().configureEach {
-    if (name == "jvmTest") {
-        inputs.property("civilistP2pDevices", providers.environmentVariable("CIVILIST_P2P_DEVICES").orElse(""))
-        inputs.property("civilistP2pTestPackage", providers.environmentVariable("CIVILIST_P2P_TEST_PACKAGE").orElse(""))
+/**
+ * giza-core's internals, for these tests only. CivilistDatabaseUpgradeJvmTest opens a file through the
+ * library's own `getRoomDatabase` with the test key source, which is `internal` so that no launcher can
+ * reach it. Kotlin's friend paths let this compilation see it without making it public API; they name
+ * the classes the composite build hands this module from the submodule.
+ */
+val gizaCoreFriendPaths = provider {
+    val core = rootProject.layout.projectDirectory.dir("giza-kmp/giza-core/build")
+    listOf(
+        core.dir("classes/kotlin/jvm/main").asFile,
+        core.file("libs/giza-core-jvm-$gizaVersion.jar").asFile,
+        core.file("libs/giza-core-jvm.jar").asFile,
+    ).joinToString(",") { it.absolutePath }
+}
+kotlin.jvm().compilations.named("test") {
+    compileTaskProvider.configure {
+        compilerOptions.freeCompilerArgs.addAll(gizaCoreFriendPaths.map { listOf("-Xfriend-paths=$it") })
     }
 }

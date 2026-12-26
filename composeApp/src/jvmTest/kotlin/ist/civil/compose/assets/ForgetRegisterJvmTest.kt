@@ -1,13 +1,13 @@
 package ist.civil.compose.assets
 
 import androidx.room3.Room
-import ist.civil.compose.database.CivilistDatabase
+import mobi.giza.compose.database.GizaDatabase
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
-import ist.civil.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.database.repository.DatabaseNostrRepository
-import ist.civil.compose.identity.Identity
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
+import mobi.giza.compose.identity.Identity
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,8 +23,8 @@ import kotlinx.datetime.LocalDate
  * a profile takes it -- and only it. Another profile's register on the same device stays.
  */
 class ForgetRegisterJvmTest {
-    private val auxDb: CivilistDatabase =
-        getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
+    private val auxDb: GizaDatabase =
+        getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
     private val productDb: CivilistProductDatabase =
         getProductRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistProductDatabase>())
 
@@ -61,7 +61,7 @@ class ForgetRegisterJvmTest {
             database = auxDb,
             scope = CoroutineScope(Dispatchers.Default),
             activeIdentity = MutableStateFlow(null),
-            productDatabaseProvider = { productDb },
+            lifecycleHooks = ist.civil.app.ProductLifecycleHooks { productDb },
         ).forgetLocalAccount(first.nostrPublicKey)
 
         active.value = first

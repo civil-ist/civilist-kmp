@@ -14,18 +14,21 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import fr.acinq.phoenix.PhoenixGlobal
-import ist.civil.compose.AppLifecycle
-import ist.civil.compose.CivilistApp
-import ist.civil.compose.CivilistGlobal
-import ist.civil.compose.CivilistRuntime
-import ist.civil.compose.PlatformContext
-import ist.civil.compose.defaultCivilistDir
-import ist.civil.compose.network.startPlatformNat64PrefixMonitoring
-import ist.civil.compose.resources.Res
-import ist.civil.compose.resources.compose_multiplatform
-import ist.civil.compose.security.DesktopProfileLock
-import ist.civil.compose.security.DesktopStoragePermissions
-import ist.civil.compose.ui.theme.CivilistTheme
+import mobi.giza.compose.AppLifecycle
+import mobi.giza.compose.ui.GizaApp
+import mobi.giza.compose.GizaGlobal
+import mobi.giza.compose.GizaRuntime
+import mobi.giza.compose.PlatformContext
+import ist.civil.app.CivilistHost
+import ist.civil.app.CivilistApp
+import ist.civil.app.theme.CivilistColorSchemes
+import mobi.giza.compose.defaultAppDataDir
+import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.compose_multiplatform
+import mobi.giza.compose.security.DesktopProfileLock
+import mobi.giza.compose.security.DesktopStoragePermissions
+import mobi.giza.compose.ui.theme.GizaTheme
 import ist.civil.desktop.PassphraseGate
 import org.jetbrains.compose.resources.painterResource
 import java.awt.Dimension
@@ -56,7 +59,7 @@ internal fun parseDriverArgs(
     var width = 1100
     var height = 800
     var density = 1.0f
-    var title = "Giza [UI Driver]"
+    var title = "civil.ist [UI Driver]"
 
     var i = 0
     while (i < args.size) {
@@ -104,12 +107,12 @@ internal fun parseDriverArgs(
 
 /**
  * Test-only Compose Desktop entry point exposing a `0600` Unix domain socket UI driver over the
- * real [PassphraseGate], [CivilistRuntime], and [CivilistApp]. Supports both `--headless`
+ * real [PassphraseGate], [GizaRuntime], and [GizaApp]. Supports both `--headless`
  * ([HeadlessUiDriverSurface]) and windowed ([WindowedUiDriverSurface]) modes.
  */
 fun main(args: Array<String>) {
     val parsed = parseDriverArgs(args)
-    val baseDir = parsed.dataDir?.absoluteFile ?: defaultCivilistDir()
+    val baseDir = parsed.dataDir?.absoluteFile ?: defaultAppDataDir(CivilistHost.desktopDataDirName)
     val profileLock = DesktopProfileLock.acquire(baseDir)
     try {
         val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
@@ -256,29 +259,25 @@ private fun DriverGizaRoot(
         onUnlockedChanged(unlocked)
     }
 
-    CivilistTheme {
+    GizaTheme(colorSchemes = CivilistColorSchemes) {
         if (unlocked) {
             val navController = rememberNavController()
             val currentEntry by navController.currentBackStackEntryAsState()
             LaunchedEffect(currentEntry) {
                 onRouteChanged(currentEntry?.destination?.route)
             }
-            val runtime = remember {
+            val civilist = remember {
                 AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
                 val platformContext = PlatformContext(appDir)
                 startPlatformNat64PrefixMonitoring(platformContext)
-                CivilistRuntime.getOrCreate {
-                    CivilistRuntime(
-                        civilistGlobal = CivilistGlobal(platformContext = platformContext),
-                        phoenixGlobal = PhoenixGlobal(
-                            ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
-                        ),
-                    )
+                CivilistApp.getOrCreate(platformContext) {
+                    PhoenixGlobal(ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir))
                 }
             }
-            CivilistApp(
+            GizaApp(
                 navController = navController,
-                runtime = runtime,
+                runtime = civilist.runtime,
+                ui = civilist.ui,
             )
         } else {
             PassphraseGate(

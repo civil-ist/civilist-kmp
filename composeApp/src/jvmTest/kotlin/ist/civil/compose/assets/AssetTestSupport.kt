@@ -5,10 +5,10 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
-import ist.civil.compose.identity.Identity
-import ist.civil.compose.identity.IdentityKind
-import ist.civil.compose.identity.remote.RemoteSignerConfig
-import ist.civil.compose.identity.toWalletId
+import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.identity.IdentityKind
+import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import mobi.giza.compose.identity.toWalletId
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import java.nio.file.Files
 import okio.Path.Companion.toPath

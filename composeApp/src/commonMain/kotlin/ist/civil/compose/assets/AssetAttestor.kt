@@ -5,7 +5,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.model.AssetAttestation
-import ist.civil.compose.identity.Identity
+import mobi.giza.compose.identity.Identity
 import ist.civil.compose.nostr.LocalOnlyKinds
 import kotlin.time.Clock
 import kotlin.time.Instant

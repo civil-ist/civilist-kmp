@@ -10,13 +10,13 @@ import ist.civil.compose.database.ActiveProductWriteFence
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.ProductWriteFencedException
 import ist.civil.compose.database.WriteFenceToken
-import ist.civil.compose.extensions.toHex
-import ist.civil.compose.security.DatabaseSecretCipher
-import ist.civil.compose.security.DatabaseSecretKeyException
-import ist.civil.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.security.DatabaseSecretCipher
+import mobi.giza.compose.security.DatabaseSecretKeyException
+import mobi.giza.compose.security.DatabaseSecretKeySource
 import ist.civil.compose.security.PendingProductErasureStore
 import ist.civil.compose.security.ProductDatabaseSecretKeyStore
-import ist.civil.compose.security.withDatabaseKeyDirectoryLock
+import mobi.giza.compose.security.HostDatabaseKeyFiles.withDatabaseKeyDirectoryLock
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -64,9 +64,7 @@ class ProductDatabaseSecretCipherHolder(
 
     init {
         when (keySource) {
-            is DatabaseSecretKeySource.EphemeralForInMemory,
-            is DatabaseSecretKeySource.EphemeralForTest,
-            -> {
+            is DatabaseSecretKeySource.EphemeralForInMemory -> {
                 val dek = RandomInstance.bytes(DatabaseSecretCipher.KEY_BYTES)
                 try {
                     cipher = DatabaseSecretCipher(dek)
@@ -97,6 +95,8 @@ class ProductDatabaseSecretCipherHolder(
                     pendingMaintenance = true
                 }
             }
+            // The library's own test source never reaches civil.ist's database.
+            else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
         }
     }
 
@@ -128,13 +128,13 @@ class ProductDatabaseSecretCipherHolder(
             val gen = when (keySource) {
                 is DatabaseSecretKeySource.PlatformKeyStore ->
                     PendingProductErasureStore.recordPendingOwner(keySource.directory, normalized)
-                is DatabaseSecretKeySource.EphemeralForInMemory,
-                is DatabaseSecretKeySource.EphemeralForTest,
-                -> {
+                is DatabaseSecretKeySource.EphemeralForInMemory -> {
                     val nextSeq = ++ephemeralSeq
                     ephemeralPendingOwnerGens[normalized] = nextSeq
                     nextSeq
                 }
+                // The library's own test source never reaches civil.ist's database.
+                else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
             }
             updateFenceState { state ->
                 val merged = maxOf(state.pendingOwnerGens[normalized] ?: 0L, gen)
@@ -160,13 +160,13 @@ class ProductDatabaseSecretCipherHolder(
             val gen = when (keySource) {
                 is DatabaseSecretKeySource.PlatformKeyStore ->
                     PendingProductErasureStore.recordPendingWipeAll(keySource.directory)
-                is DatabaseSecretKeySource.EphemeralForInMemory,
-                is DatabaseSecretKeySource.EphemeralForTest,
-                -> {
+                is DatabaseSecretKeySource.EphemeralForInMemory -> {
                     val nextSeq = ++ephemeralSeq
                     ephemeralPendingWipeGen = nextSeq
                     nextSeq
                 }
+                // The library's own test source never reaches civil.ist's database.
+                else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
             }
             updateFenceState { state ->
                 state.copy(pendingWipeGen = maxOf(state.pendingWipeGen, gen))
@@ -302,13 +302,13 @@ class ProductDatabaseSecretCipherHolder(
         when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
                 PendingProductErasureStore.loadPendingState(keySource.directory)
-            is DatabaseSecretKeySource.EphemeralForInMemory,
-            is DatabaseSecretKeySource.EphemeralForTest,
-            -> PendingProductErasureStore.PendingErasureState(
+            is DatabaseSecretKeySource.EphemeralForInMemory -> PendingProductErasureStore.PendingErasureState(
                 seq = ephemeralSeq,
                 wipeAllGeneration = ephemeralPendingWipeGen,
                 ownerGenerations = ephemeralPendingOwnerGens.toMap(),
             )
+            // The library's own test source never reaches civil.ist's database.
+            else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
         }
 
     internal fun loadPendingOwnerErasures(): Set<HexKey> = loadPendingState().owners
@@ -320,9 +320,7 @@ class ProductDatabaseSecretCipherHolder(
         val remaining = when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
                 PendingProductErasureStore.clearPendingState(keySource.directory, servicedWipeGen, servicedOwnerGens)
-            is DatabaseSecretKeySource.EphemeralForInMemory,
-            is DatabaseSecretKeySource.EphemeralForTest,
-            -> {
+            is DatabaseSecretKeySource.EphemeralForInMemory -> {
                 if (servicedWipeGen != null && ephemeralPendingWipeGen in 1L..servicedWipeGen) {
                     ephemeralPendingWipeGen = 0L
                 }
@@ -342,6 +340,8 @@ class ProductDatabaseSecretCipherHolder(
                     ownerGenerations = ephemeralPendingOwnerGens.toMap(),
                 )
             }
+            // The library's own test source never reaches civil.ist's database.
+            else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
         }
         updateFenceState { state ->
             state.copy(
@@ -411,9 +411,7 @@ class ProductDatabaseSecretCipherHolder(
         initMutex.withLock {
             if (initialized) return
             when (keySource) {
-                is DatabaseSecretKeySource.EphemeralForInMemory,
-                is DatabaseSecretKeySource.EphemeralForTest,
-                -> {
+                is DatabaseSecretKeySource.EphemeralForInMemory -> {
                     requireCipher()
                     val appId = readApplicationId(connection)
                     if (appId == 0L) {
@@ -428,6 +426,8 @@ class ProductDatabaseSecretCipherHolder(
                 is DatabaseSecretKeySource.PlatformKeyStore -> {
                     initializePersistentKeyLocked(connection, keySource)
                 }
+                // The library's own test source never reaches civil.ist's database.
+                else -> throw IllegalStateException("CivilistProductDatabase takes PlatformKeyStore or EphemeralForInMemory")
             }
         }
     }

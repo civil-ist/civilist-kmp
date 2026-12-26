@@ -1,5 +1,11 @@
 # civil.ist docs
 
+> **The code these notes describe is giza-kmp's now.** civil.ist builds on the Giza library from
+> the `giza-kmp` submodule ([civilist-fork.md, Phase 10](./civilist-fork.md#phase-10--civilist-on-the-giza-library)).
+> The notes stay as the record of why civil.ist behaves as it does; their source paths under
+> `ist/civil` are now `mobi/giza` in `giza-kmp/giza-core` and `giza-kmp/giza-ui`, and the current
+> versions of these notes are in `giza-kmp/docs/`.
+
 Notes on the parts of this app whose behaviour is not recoverable by reading the
 code alone — where the reasoning lives in a protocol, a failure mode that is
 silent, or a decision that looked arbitrary and was not.

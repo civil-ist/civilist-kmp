@@ -4,7 +4,7 @@ import androidx.room3.Room
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.identity.Identity
+import mobi.giza.compose.identity.Identity
 import ist.civil.compose.ui.view.model.AssetViewModel
 import ist.civil.compose.ui.view.model.AssetsViewModel
 import ist.civil.compose.ui.view.model.CategoriesUIState
