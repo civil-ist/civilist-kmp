@@ -89,9 +89,15 @@ audit() {
         fi
         awk -v path="$path" -v name="$name" -v allow="$allow_exempt" -v strings_only="$strings_only" '
             # What of line is inside a Kotlin string literal, ordinary or raw. A raw string (""")
-            # may run over several lines, so in_raw carries from one line to the next.
-            function kt_strings(line,   out, raw_at) {
+            # may run over several lines, so in_raw carries from one line to the next. Outside a
+            # string, a // comment ends the line and a KDoc or block-comment line is all comment,
+            # so a """ written in a comment never opens a raw string.
+            function kt_strings(line,   out, raw_at, str_at, str_len, slash_at, first, lead) {
                 out = ""
+                if (!in_raw) {
+                    lead = line; sub(/^[ \t]+/, "", lead)
+                    if (lead ~ /^\/\*/ || lead ~ /^\*/) return out
+                }
                 while (1) {
                     if (in_raw) {
                         raw_at = index(line, "\"\"\"")
@@ -102,13 +108,18 @@ audit() {
                         continue
                     }
                     raw_at = index(line, "\"\"\"")
-                    if (match(line, /"([^"\\]|\\.)*"/) && (!raw_at || RSTART < raw_at)) {
-                        out = out substr(line, RSTART, RLENGTH)
-                        line = substr(line, RSTART + RLENGTH)
-                        continue
-                    }
-                    if (raw_at) { in_raw = 1; line = substr(line, raw_at + 3); continue }
-                    return out
+                    slash_at = index(line, "//")
+                    str_at = 0
+                    if (match(line, /"([^"\\]|\\.)*"/)) { str_at = RSTART; str_len = RLENGTH }
+                    # The earliest of the three decides; at the same place, """ is a raw string.
+                    first = 0
+                    if (raw_at) first = raw_at
+                    if (str_at && (!first || str_at < first)) first = str_at
+                    if (slash_at && (!first || slash_at < first)) first = slash_at
+                    if (!first || first == slash_at) return out
+                    if (first == raw_at) { in_raw = 1; line = substr(line, raw_at + 3); continue }
+                    out = out substr(line, str_at, str_len)
+                    line = substr(line, str_at + str_len)
                 }
             }
             BEGIN { exempt = 0; xml = 0; in_raw = 0 }
