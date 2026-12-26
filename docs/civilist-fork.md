@@ -466,10 +466,10 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
      so only where the profile can sign; its routes go in through `destinations`.
    - `HostDatabaseKeyFiles`: the at-rest key-file primitives `aux.db`'s key uses, public, so the
      product DEK keeps exactly that protection without a copy of the code. #171 lacks it; it is on
-     giza-kmp branch `lib/host-database-key-files` (`2fd65f34`, cut from `e438efd5`).
+     giza-kmp branch `lib/host-database-key-files` (PR #174, `57223c5d`).
    Its strings are civil.ist's own catalogue (`ist.civil.app.resources`), and `asset-audit.sh` is back,
    widened to the library's network packages.
-   **The submodule pins `2fd65f34` until that branch merges into `giza`;** then it moves to `giza`'s
+   **The submodule pins `57223c5d` (PR #174) until it merges into `giza`;** then it moves to `giza`'s
    tip, as any bump does, before this lands on `civilist`.
 6. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
    through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
