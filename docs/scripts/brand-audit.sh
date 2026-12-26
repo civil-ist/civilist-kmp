@@ -57,6 +57,14 @@ CHECK=0
 PATHS=(composeApp iosApp settings.gradle.kts build.gradle.kts)
 GIZA_PATHS=(composeApp iosApp)
 
+# A path that is gone scans as clean, so a missing one is an error, not a pass.
+for path in "${PATHS[@]}"; do
+    if [[ ! -e "$path" ]]; then
+        echo "brand-audit: $path is missing from the checkout" >&2
+        exit 2
+    fi
+done
+
 # Reads whole files, not grep lines, because an exemption and an XML comment both span lines.
 # Prints path:line:text for every line naming $name outside a comment and outside an
 # exempted block. Exemptions are honoured only when allow_exempt is 1, and test source sets
@@ -80,10 +88,37 @@ audit() {
             continue
         fi
         awk -v path="$path" -v name="$name" -v allow="$allow_exempt" -v strings_only="$strings_only" '
-            BEGIN { exempt = 0; xml = 0 }
+            # What of line is inside a Kotlin string literal, ordinary or raw. A raw string (""")
+            # may run over several lines, so in_raw carries from one line to the next.
+            function kt_strings(line,   out, raw_at) {
+                out = ""
+                while (1) {
+                    if (in_raw) {
+                        raw_at = index(line, "\"\"\"")
+                        if (!raw_at) return out line
+                        out = out substr(line, 1, raw_at - 1)
+                        line = substr(line, raw_at + 3)
+                        in_raw = 0
+                        continue
+                    }
+                    raw_at = index(line, "\"\"\"")
+                    if (match(line, /"([^"\\]|\\.)*"/) && (!raw_at || RSTART < raw_at)) {
+                        out = out substr(line, RSTART, RLENGTH)
+                        line = substr(line, RSTART + RLENGTH)
+                        continue
+                    }
+                    if (raw_at) { in_raw = 1; line = substr(line, raw_at + 3); continue }
+                    return out
+                }
+            }
+            BEGIN { exempt = 0; xml = 0; in_raw = 0 }
             {
+                is_kt = path ~ /\.kt$/
+                was_raw = in_raw
+                # Every line goes through, so a raw string is followed even across lines without the name.
+                if (strings_only && is_kt) quoted = kt_strings($0)
                 code = $0; sub(/^[ \t]+/, "", code)
-                if (code == "") { exempt = 0; next }
+                if (code == "") { if (!was_raw) exempt = 0; next }
                 if (allow && index($0, "brand-exempt:")) { exempt = 1; next }
                 lower = tolower($0)
                 is_xml = path ~ /\.(xml|plist|xcconfig|pbxproj)$/
@@ -95,20 +130,13 @@ audit() {
                 if (!index(lower, name)) next
                 if (exempt) next
                 # Comments in Kotlin, Swift, Gradle scripts and pbxproj: //, /* and KDoc lines.
-                if (path ~ /\.(kt|kts|swift|pbxproj)$/ && (code ~ /^\/\// || code ~ /^\/\*/ || code ~ /^\*/)) next
+                if (!was_raw && path ~ /\.(kt|kts|swift|pbxproj)$/ && (code ~ /^\/\// || code ~ /^\/\*/ || code ~ /^\*/)) next
                 # Comments in YAML, shell, Ruby and xcconfig.
                 if (path ~ /\.(yml|yaml|sh|rb|xcconfig)$/ && code ~ /^(#|\/\/)/) next
                 # The gradle scripts name the library coordinates and paths; the Bennu rule covers them.
                 if (strings_only && path ~ /\.kts$/) next
                 # In Kotlin, only what is inside a string literal can reach a person.
-                if (strings_only && path ~ /\.kt$/) {
-                    quoted = ""; rest = $0
-                    while (match(rest, /"([^"\\]|\\.)*"/)) {
-                        quoted = quoted substr(rest, RSTART, RLENGTH)
-                        rest = substr(rest, RSTART + RLENGTH)
-                    }
-                    if (!index(tolower(quoted), name)) next
-                }
+                if (strings_only && is_kt && !index(tolower(quoted), name)) next
                 print path ":" NR ":" $0
             }
         ' "$path" || { echo "brand-audit: awk failed on $path" >&2; return 2; }

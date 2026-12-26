@@ -131,16 +131,15 @@ do **not** currently replay the headless scenario vocabulary on a phone.
 ### Current mobile coverage
 
 - `AndroidMlsDeviceRoundTripTest` and `IosMlsDeviceRoundTripTest` drive the real MLS runtime on
-  Android and iOS. Each test creates two identities and two MLS groups in one process, then
-  encrypts and decrypts directly between them. The relay URL in the group profile is metadata;
-  these tests perform no publish, subscription, WebSocket, durable-restart, or relay-catch-up
-  operation and do not use `TestIdentityPool`.
+  Android and iOS. They moved to giza-kmp's `giza-core` with the engine (giza-library Phase 7) and
+  run there; each creates two identities and two MLS groups in one process, then encrypts and
+  decrypts directly between them, with no relay traffic.
 - `AndroidAppUiSmokeTest` launches the real `MainActivity` and checks that its Compose root
   exists. `iosAppUITests` launches the app-hosted iOS app and checks foreground state plus the
   presence of UI elements. Both are launch smokes, not assertions about a particular screen or
   user journey.
-- `AndroidDeviceSecurityValidationTest` separately covers Android Keystore, database, and
-  network-security behavior. It is not part of the two-class e2e smoke command below.
+- `AndroidDeviceSecurityValidationTest`, which covers Android Keystore, database, and
+  network-security behavior, is giza-kmp's `giza-core`'s too.
 
 The facades exist only in test source sets. UI automation uses Compose UI test and XCUITest;
 there is no exported, intent-, socket-, or deep-link-based debug control channel in the shipped
@@ -160,20 +159,20 @@ headless mode (`--headless` uses `ImageComposeScene`, needing no display server)
 # Windowed (visible on screen)
 ANDROID_HOME=/path/to/Android/Sdk \
 XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
-GIZA_DM_RELAYS=wss://relay.twentyone.ist \
+CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
   ./gradlew :composeApp:runUiDriver \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
 # Headless (over SSH / no display)
 ANDROID_HOME=/path/to/Android/Sdk \
 XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
-GIZA_DM_RELAYS=wss://relay.twentyone.ist \
-  ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless" \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
+  ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless" \
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
 Once `GIZA_UI_DRIVER_READY` prints, drive the live Compose semantics tree over the `0600` Unix
-domain socket (`$XDG_DATA_HOME/giza/ui-driver.sock`):
+domain socket (`$XDG_DATA_HOME/civilist/ui-driver.sock`):
 
 ```bash
 docs/tools/giza-ui --profile flaco ping
@@ -186,7 +185,7 @@ docs/tools/giza-ui --profile flaco screenshot /tmp/flaco.png
 docs/tools/giza-ui --profile flaco quit
 ```
 
-Shared semantic tags live in `ist.civil.compose.ui.composable.widgets.UiTestTags` (`commonMain`),
+Shared semantic tags live in the library's `mobi.giza.compose.ui.composable.widgets.UiTestTags` (giza-ui),
 and Android `MainActivity` sets `testTagsAsResourceId = true` so `adb uiautomator dump` exposes
 the same `resource-id` names.
 
@@ -200,7 +199,7 @@ the same `resource-id` names.
 docs/tools/giza-ui --profile flaco tree
 
 # 2. Mac mini desktop over SSH (isolated profile via GIZA_UI_DRIVER_DATA_DIR or quoted --data-dir)
-# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/giza-mac-flaco" ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless"
+# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/giza-mac-flaco" ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless"
 docs/tools/giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
 
 # 3. Attached Android device (SM_A566B via adb; use --text-stdin for sensitive inputs)
@@ -233,23 +232,18 @@ Connect a device and make it visible with `adb devices`. From the repository roo
 
 ```bash
 ANDROID_HOME=/path/to/Android/Sdk ./gradlew :composeApp:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=ist.civil.compose.e2e.AndroidMlsDeviceRoundTripTest,ist.civil.compose.e2e.AndroidAppUiSmokeTest \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+  -Pandroid.testInstrumentationRunnerArguments.class=ist.civil.compose.e2e.AndroidAppUiSmokeTest \
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
-Omit the `-Pandroid.testInstrumentationRunnerArguments.class=...` argument to run the complete
-instrumented suite, including `AndroidDeviceSecurityValidationTest`.
+Omit the `-Pandroid.testInstrumentationRunnerArguments.class=...` argument to run civil.ist's
+complete instrumented suite. The MLS round trip and `AndroidDeviceSecurityValidationTest` run in
+giza-kmp, as `:giza-core:connectedDebugAndroidTest`.
 
 ### iOS simulator tests
 
-On macOS, run the Kotlin/Native MLS test from the repository root:
-
-```bash
-./gradlew :composeApp:iosSimulatorArm64Test \
-  --tests 'ist.civil.compose.e2e.IosMlsDeviceRoundTripTest'
-```
-
-Run the app-hosted XCUITest against an available simulator (choose a destination shown by
+The Kotlin/Native MLS test, `IosMlsDeviceRoundTripTest`, is giza-kmp's (`:giza-core:iosSimulatorArm64Test`).
+On macOS, run civil.ist's app-hosted XCUITest against an available simulator (choose a destination shown by
 `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosAppUITests -showdestinations`):
 
 ```bash

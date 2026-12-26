@@ -99,7 +99,8 @@ packaged.
 `check` runs civil.ist's three audits: the brand audit over its own code; the asset audit, which
 fails on any path an asset attestation could take off the device; and the library-sync audit, which
 fails when `gradle/magpie.lock` or `gradle/libs.versions.toml` differs from the submodule's.
-The Material Design, wallet and Marmot audits belong to the library and run in giza-kmp's CI.
+The Material Design, wallet, layer, Marmot-import and Magpie-lock audits belong to the library and
+run in giza-kmp's `check`; its CI runs all of them but the Marmot-import audit.
 
 ## Layout
 
