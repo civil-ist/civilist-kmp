@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  civil.ist's own strings: the register of assets (docs/asset-management.md). Everything else a
+  person reads is giza-ui's catalogue, which names the app through GizaHost. A string here that the
+  library's catalogue also has (cancel, say) is repeated on purpose: compose-resources gives each
+  module its own Res, and a screen reads one.
+-->
+<resources>
+    <string name="add_asset">Add asset</string>
+    <string name="add_category">Add category</string>
+    <string name="add_label">Add label</string>
+    <string name="add_sub_category">Add sub-category</string>
+    <string name="asset">Asset</string>
+    <string name="asset_add_field">Add field</string>
+    <string name="asset_bought_from">From %1$s</string>
+    <string name="asset_bought_on">Bought on %1$s</string>
+    <string name="asset_category">Category</string>
+    <string name="asset_choose_category">Choose category</string>
+    <string name="asset_choose_date">Choose date</string>
+    <string name="asset_clear_date">Clear date</string>
+    <string name="asset_copy_record">Copy signed record</string>
+    <string name="asset_could_not_save">Couldn't save: %1$s</string>
+    <string name="asset_count_direct_and_total">%1$d · %2$d</string>
+    <plurals name="asset_count_here">
+        <item quantity="one">%1$d asset here</item>
+        <item quantity="other">%1$d assets here</item>
+    </plurals>
+    <string name="asset_counts_described">%1$s, %2$d including sub-categories</string>
+    <plurals name="asset_count_units">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="asset_currency">Currency</string>
+    <string name="asset_date_ok">Done</string>
+    <string name="asset_delete">Delete</string>
+    <string name="asset_deleted">Asset deleted</string>
+    <string name="asset_delete_explained">Its signatures go with it. This can't be undone.</string>
+    <string name="asset_delete_question">Delete this asset?</string>
+    <string name="asset_description">Description</string>
+    <string name="asset_edit">Edit</string>
+    <string name="asset_estimated_on">Estimated on</string>
+    <string name="asset_estimated_value">Estimated value</string>
+    <string name="asset_field_name">Field name</string>
+    <string name="asset_field_value">Value</string>
+    <string name="asset_labels">Labels</string>
+    <string name="asset_manufacturer">Manufacturer</string>
+    <string name="asset_model">Model</string>
+    <string name="asset_no_estimate">No estimate yet</string>
+    <string name="asset_not_found">This asset isn't in your register any more.</string>
+    <string name="asset_not_signed_reason">Not signed: %1$s</string>
+    <string name="asset_paid">Paid %1$s</string>
+    <string name="asset_paid_on">Paid %1$s on %2$s</string>
+    <string name="asset_problem_amount">That isn't an amount in %1$s.</string>
+    <string name="asset_problem_estimate_missing">Add an estimated value to sign this asset.</string>
+    <string name="asset_problem_future">That date is after today.</string>
+    <string name="asset_problem_name">Every asset needs a name.</string>
+    <string name="asset_problem_quantity">A quantity is a whole number from 1.</string>
+    <string name="asset_purchased_from">Purchased from</string>
+    <string name="asset_purchased_on">Purchased on</string>
+    <string name="asset_purchase_price">Purchase price</string>
+    <string name="asset_quantity">Quantity</string>
+    <string name="asset_record_copied">Signed record copied. It clears from the clipboard in a minute.</string>
+    <string name="asset_remote_signer_disclosure">Your signer app will see everything about this asset.</string>
+    <string name="asset_remove_field">Remove field %1$s</string>
+    <string name="assets">Assets</string>
+    <string name="assets_all">All assets</string>
+    <string name="asset_save_and_sign">Save and sign</string>
+    <string name="asset_saved">Asset saved</string>
+    <string name="asset_saved_and_signed">Asset saved and signed</string>
+    <string name="asset_saved_not_signed">Saved, but not signed: %1$s</string>
+    <string name="asset_save_without_signing">Save without signing</string>
+    <string name="assets_empty">Nothing here yet. Add the first thing you own.</string>
+    <string name="asset_serial_number">Serial number</string>
+    <string name="asset_sign">Sign</string>
+    <string name="asset_sign_again">Sign again</string>
+    <string name="asset_signature_entry">%1$s, signed %2$s</string>
+    <string name="asset_signatures">Signatures</string>
+    <string name="asset_signed">Asset signed</string>
+    <string name="asset_signing">Signing…</string>
+    <string name="assets_none_match">No assets match the chosen category and labels.</string>
+    <string name="assets_pick_one">Pick an asset to see it here.</string>
+    <string name="asset_status_changed">Changed since signed</string>
+    <string name="asset_status_mismatch">Signature does not match</string>
+    <string name="asset_status_mismatch_explained">The signed record stored for this asset does not verify. It was changed outside the app, and nothing here can repair it.</string>
+    <string name="asset_status_not_signed">Not signed</string>
+    <string name="asset_status_signed">Signed by you</string>
+    <string name="assets_uncategorised">Uncategorised</string>
+    <string name="asset_times_quantity">%1$s × %2$d</string>
+    <string name="asset_what_it_is">What it is</string>
+    <string name="asset_what_it_is_worth">What it is worth</string>
+    <string name="asset_where_it_came_from">Where it came from</string>
+    <string name="asset_worth_about">Worth about %1$s</string>
+    <string name="asset_worth_about_on">Worth about %1$s on %2$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="categories">Categories</string>
+    <string name="categories_empty">No categories yet. Add one to start filing your assets.</string>
+    <string name="category_actions">Actions for %1$s</string>
+    <plurals name="category_assets_count">
+        <item quantity="one">%1$d asset</item>
+        <item quantity="other">%1$d assets</item>
+    </plurals>
+    <string name="category_delete">Delete</string>
+    <string name="category_delete_moves">%1$s will move to %2$s.</string>
+    <string name="category_delete_no_asset_deleted">No asset is deleted.</string>
+    <string name="category_delete_question">Delete %1$s?</string>
+    <string name="category_move">Move</string>
+    <string name="category_move_title">Move %1$s to</string>
+    <string name="category_name">Category name</string>
+    <string name="category_pick_done">Done</string>
+    <string name="category_rename">Rename</string>
+    <string name="category_save">Save</string>
+    <plurals name="category_subcategories_count">
+        <item quantity="one">%1$d sub-category</item>
+        <item quantity="other">%1$d sub-categories</item>
+    </plurals>
+    <string name="category_top_level">Top level</string>
+    <string name="edit_asset">Edit asset</string>
+    <string name="label_actions">Actions for %1$s</string>
+    <string name="label_delete_explained">It comes off %1$s. The assets themselves stay as they are.</string>
+    <string name="label_delete_question">Delete %1$s?</string>
+    <string name="label_name">Label name</string>
+    <string name="labels">Labels</string>
+    <string name="labels_empty">No labels yet. A label cuts across categories: insured, at the beach house, to sell.</string>
+    <string name="labels_filter_clear">Clear labels</string>
+    <string name="label_with_count">%1$s (%2$d)</string>
+    <string name="move_to_category">Move to category</string>
+    <string name="name">Name</string>
+    <string name="new_label">New label</string>
+    <string name="verify_record">Check a signed record</string>
+    <string name="verify_record_hint">Paste a signed asset record someone gave you, or one you copied, to see whether it verifies. It is checked here and sent nowhere.</string>
+    <string name="verify_record_invalid">This record does not verify. It was changed after it was signed.</string>
+    <string name="verify_record_not_one">That's a signed event, but not a record of an asset.</string>
+    <string name="verify_record_paste">Signed record</string>
+    <string name="verify_record_serial">Serial number: %1$s</string>
+    <string name="verify_record_signed_by">Signed by %1$s</string>
+    <string name="verify_record_unreadable">That isn't a signed nostr event.</string>
+    <string name="verify_record_valid">This record verifies</string>
+</resources>

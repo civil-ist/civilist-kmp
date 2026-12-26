@@ -1,8 +1,6 @@
 package ist.civil.app
 
-import ist.civil.app.theme.CivilistColorSchemes
 import mobi.giza.compose.GizaHost
-import mobi.giza.compose.ui.extension.GizaUiExtensions
 
 /**
  * Who civil.ist is, for the launchers to hand the library's runtime (giza-kmp's
@@ -27,6 +25,3 @@ val CivilistHost = GizaHost(
     remoteSignerClientUrl = "https://civil.ist",
     desktopDataDirName = "civilist",
 )
-
-/** What civil.ist adds to the library's screens: its blue schemes (docs/civilist-fork.md, D9). */
-val CivilistUi = GizaUiExtensions(colorSchemes = CivilistColorSchemes)

@@ -20,7 +20,7 @@ import mobi.giza.compose.GizaGlobal
 import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.PlatformContext
 import ist.civil.app.CivilistHost
-import ist.civil.app.CivilistUi
+import ist.civil.app.CivilistApp
 import ist.civil.app.theme.CivilistColorSchemes
 import mobi.giza.compose.defaultAppDataDir
 import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
@@ -266,25 +266,18 @@ private fun DriverGizaRoot(
             LaunchedEffect(currentEntry) {
                 onRouteChanged(currentEntry?.destination?.route)
             }
-            val runtime = remember {
+            val civilist = remember {
                 AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
                 val platformContext = PlatformContext(appDir)
                 startPlatformNat64PrefixMonitoring(platformContext)
-                GizaRuntime.getOrCreate {
-                    GizaRuntime(
-                        gizaGlobal = GizaGlobal(platformContext = platformContext),
-                        phoenixGlobal = PhoenixGlobal(
-                            ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
-                        ),
-                        host = CivilistHost,
-                        presentation = mobi.giza.compose.ui.platform.ComposePresentationServices,
-                    )
+                CivilistApp.getOrCreate(platformContext) {
+                    PhoenixGlobal(ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir))
                 }
             }
             GizaApp(
                 navController = navController,
-                runtime = runtime,
-                ui = CivilistUi,
+                runtime = civilist.runtime,
+                ui = civilist.ui,
             )
         } else {
             PassphraseGate(

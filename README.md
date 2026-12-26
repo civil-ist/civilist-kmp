@@ -96,16 +96,19 @@ packaged.
 ./gradlew check
 ```
 
-`check` runs civil.ist's two audits: the brand audit over its own code, and the library-sync audit,
-which fails when `gradle/magpie.lock` or `gradle/libs.versions.toml` differs from the submodule's.
+`check` runs civil.ist's three audits: the brand audit over its own code; the asset audit, which
+fails on any path an asset attestation could take off the device; and the library-sync audit, which
+fails when `gradle/magpie.lock` or `gradle/libs.versions.toml` differs from the submodule's.
 The Material Design, wallet and Marmot audits belong to the library and run in giza-kmp's CI.
 
 ## Layout
 
 - [composeApp](./composeApp/src) is the app: `CivilistHost` (its name, client tags, NIP-46
-  metadata and desktop data directory), `CivilistColorSchemes` (the six blue schemes), the
-  Android `Application` and activity, the desktop `Main.kt` and iOS's `MainViewController.kt`,
-  and the icons and release configuration.
+  metadata and desktop data directory), `CivilistApp` (the runtime with civil.ist's extensions),
+  `CivilistColorSchemes` (the six blue schemes), the register of assets with its own database
+  ([docs/asset-management.md](docs/asset-management.md)), the identicon avatars, the Android
+  `Application` and activity, the desktop `Main.kt` and iOS's `MainViewController.kt`, and the
+  icons and release configuration.
 - [giza-kmp](https://github.com/civil-ist/giza-kmp) is a submodule, pinned to a commit of its
   `giza` branch: `giza-core` is the engine, `giza-ui` the screens. Moving it is a commit here, and
   `gradle/magpie.lock` and `gradle/libs.versions.toml` move with it. Its CI builds civil.ist against

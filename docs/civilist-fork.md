@@ -442,21 +442,40 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    `giza-marmot-core` replaces. `civilist-agent-bridge` had already gone (`49b34255`). Scripts:
    `civilist-rename.sh`, `giza-rename.sh`, the M3 audit and its tools, `wallet-audit.sh`,
    `marmot-kmp-imports.sh`, `magpie-lock-audit.sh`, `recovery-code-keys.py`; giza-kmp holds each.
-3. **What stayed.** The launchers, rebuilt on giza-kmp's own: `CivilistApplication`, `MainActivity`,
+3. **What stayed.** civil.ist's own feature, the register of assets (`docs/asset-management.md`),
+   and the identicon avatars, as host code -- below. The launchers, rebuilt on giza-kmp's own: `CivilistApplication`, `MainActivity`,
    the desktop `Main.kt`, iOS's `MainViewController.kt`; the manifest's application and activity
    (the engine's permissions, receiver and service merge in from giza-core's), the icons,
    `app_name`, backups off; the desktop icons and installers; the release configuration.
 4. **`CivilistHost`.** The `GizaHost` with the constants of Phases 2 and 4: `civil.ist` as name,
    `client` tag and NIP-46 name, `civilist` as KeyPackage client and desktop directory,
-   `https://civil.ist` as NIP-46 URL. Each launcher hands it to `GizaRuntime` with
-   `ComposePresentationServices`; Android's `PlatformContext` carries `ic_launcher_monochrome`.
-5. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
+   `https://civil.ist` as NIP-46 URL. Each launcher builds `CivilistApp`, which hands it to
+   `GizaRuntime` with `ComposePresentationServices` and civil.ist's extensions; Android's
+   `PlatformContext` carries `ic_launcher_monochrome`.
+5. **The register of assets, as host code.** Its files keep their `ist.civil.compose.*` packages and
+   `CivilistProductDatabase` (`civilist-product.db`, its own DEK) is unchanged. It reaches the library
+   through four seams added to giza-kmp for it (branch `lib/host-local-data`):
+   - `HostKind(localOnly = true)`: civil.ist declares kind 30450, and the library's own send paths --
+     the EVENT frame builder, the relay pool, both gift-wrap senders, the Marmot senders, a group
+     signing proposal -- refuse it. Before, those refusals were patched into civil.ist's copy.
+   - `GizaExtensions(data = HostData)`: the register is told, durably and in order, when a profile is
+     forgotten or the device wiped (`ProductHostData`).
+   - `HostDatabaseKeyFiles`: the at-rest key-file primitives `aux.db`'s key uses, public, so the
+     product DEK keeps exactly that protection without a copy of the code.
+   - `GizaUiExtensions(profileItems, avatarPlaceholder)`: the register's row on the profile screen
+     (only where the profile can sign), its routes through `destinations`, and the Jdenticon
+     placeholder, reached through `LocalGizaUiExtensions`.
+   Its strings are civil.ist's own catalogue (`ist.civil.app.resources`), and `asset-audit.sh` is back,
+   widened to the library's network packages.
+   **The submodule pins that branch's commit until it merges into `giza`;** then it moves to `giza`'s
+   tip, as any bump does, before this lands on `civilist`.
+6. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
    through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
-6. **The database.** `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's own
+7. **The database.** `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's own
    exported schema, opens it through the library's `getRoomDatabase` and checks it reaches the
    library's current schema with its rows; a second test pins civil.ist's 65 and 72 to the
    library's identity hashes.
-7. **iOS.** The Swift side builds the runtime at launch (`civilistRuntime()`), as Giza's does, and
+8. **iOS.** The Swift side builds the runtime at launch (`civilistRuntime()`), as Giza's does, and
    `Info.plist` gives `CIVILIST_DM_RELAYS` to the key the library reads, `GIZA_DM_RELAYS`. Android's
    and the JVM's DM-relay override is now giza-core's `-Pgiza.dmRelays` / `GIZA_DM_RELAYS`.
 

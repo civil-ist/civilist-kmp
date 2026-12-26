@@ -41,7 +41,10 @@ differently.
 Every phase: `compileDebugKotlinAndroid`, the M3 audit at every budget, and the asset, wallet and
 brand audits at 0. After Phase 8 the whole `jvmTest` is 2776/2776, 70 of them the register's.
 
-Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
+Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`. Since civil.ist
+builds on the Giza library ([civilist-fork.md, Phase 10](./civilist-fork.md#phase-10--civilist-on-the-giza-library)),
+the register is civil.ist's own code and the send paths are the library's, in
+`giza-kmp/giza-core/src/commonMain/kotlin/mobi/giza/compose/`; line numbers below are from before.
 
 Read these first:
 
@@ -87,7 +90,9 @@ covers a way the others could be got wrong later:
    `AssetAttestation`. `RelayPool.publishEvent` (`K/network/relays/RelayPool.kt:593`) takes
    a `NostrEvent` row, and so does every pump that feeds it. An attestation can only reach a
    relay if somebody writes code that turns one into the other.
-2. **Every send path refuses the kind.** `LocalOnlyKinds` holds 30450. The EVENT frame builder
+2. **Every send path refuses the kind.** `LocalOnlyKinds` holds 30450, and civil.ist hands it to the
+   library as `HostKind(30450, localOnly = true)`; the library's own `LocalOnlyKinds.refuse` is what
+   its send paths call. The EVENT frame builder
    (`buildNostrEVENTMessage`, which every frame to a relay passes), `RelayPool.publishEvent`,
    both `MarmotDirectMessage.wrap`, the NIP-17 sealer in `DatabaseChatRepository`, the Marmot
    sender in `MarmotOutboundDao` and the group signing proposal in `FrostSigningManager` each

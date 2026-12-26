@@ -4,7 +4,7 @@ import android.app.Application
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
-import ist.civil.app.CivilistHost
+import ist.civil.app.CivilistApp
 import mobi.giza.android.background.BackgroundSyncWorker
 import mobi.giza.compose.AppLifecycle
 import mobi.giza.compose.GizaGlobal
@@ -25,6 +25,10 @@ class CivilistApplication: Application() {
     lateinit var runtime: GizaRuntime
         private set
 
+    /** The runtime and what civil.ist adds beside it: its screens' extensions, its register of assets. */
+    lateinit var civilist: CivilistApp
+        private set
+
     override fun onCreate() {
         super.onCreate()
 
@@ -40,16 +44,8 @@ class CivilistApplication: Application() {
 
         phoenixGlobal = PhoenixGlobal(PlatformContext(applicationContext))
 
-        runtime = GizaRuntime.getOrCreate {
-            GizaRuntime(
-                gizaGlobal = GizaGlobal(
-                    platformContext = gizaPlatformContext
-                ),
-                phoenixGlobal = phoenixGlobal,
-                host = CivilistHost,
-                presentation = mobi.giza.compose.ui.platform.ComposePresentationServices,
-            )
-        }
+        civilist = CivilistApp.getOrCreate(gizaPlatformContext) { phoenixGlobal }
+        runtime = civilist.runtime
 
         // Every launch, so a schedule lost to a cleared app or a reinstall comes back. KEEP leaves
         // one already there alone. docs/notifications-and-background-sync.md, Phase 10.

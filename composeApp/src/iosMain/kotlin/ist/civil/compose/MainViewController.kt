@@ -1,7 +1,6 @@
 package ist.civil.compose
 
-import ist.civil.app.CivilistHost
-import ist.civil.app.CivilistUi
+import ist.civil.app.CivilistApp
 import mobi.giza.compose.GizaGlobal
 import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.PlatformContext
@@ -18,16 +17,15 @@ import mobi.giza.compose.security.IosStorageHardening
  * refresh that runs while the app is in memory shares its database and relay pool with the UI
  * rather than opening a second of each. docs/notifications-and-background-sync.md, D4.
  */
-fun civilistRuntime(): GizaRuntime = GizaRuntime.getOrCreate {
+fun civilistRuntime(): GizaRuntime = civilistApp().runtime
+
+private fun civilistApp(): CivilistApp {
     IosStorageHardening.hardenLocalStorage()
     val platformContext = PlatformContext()
     startPlatformNat64PrefixMonitoring(platformContext)
-    GizaRuntime(
-        gizaGlobal = GizaGlobal(platformContext = platformContext),
-        phoenixGlobal = PhoenixGlobal(ctx = fr.acinq.phoenix.utils.PlatformContext()),
-        host = CivilistHost,
-        presentation = mobi.giza.compose.ui.platform.ComposePresentationServices,
-    )
+    return CivilistApp.getOrCreate(platformContext) {
+        PhoenixGlobal(ctx = fr.acinq.phoenix.utils.PlatformContext())
+    }
 }
 
 fun MainViewController() = ComposeUIViewController {
@@ -35,7 +33,7 @@ fun MainViewController() = ComposeUIViewController {
 
     GizaApp(
         navController = navController,
-        runtime = civilistRuntime(),
-        ui = CivilistUi,
+        runtime = civilistApp().runtime,
+        ui = civilistApp().ui,
     )
 }

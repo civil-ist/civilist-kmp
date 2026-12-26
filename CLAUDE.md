@@ -9,8 +9,13 @@ app around them: who it is, what colour it is, how each platform starts it, and 
 
 `composeApp` holds only app code:
 
-- `ist/civil/app/CivilistHost.kt` -- the `GizaHost`, and `CivilistUi`, the `GizaUiExtensions`;
+- `ist/civil/app/CivilistHost.kt` -- the `GizaHost`;
+- `ist/civil/app/CivilistApp.kt` -- the process's runtime, built with civil.ist's extensions, and
+  what civil.ist hands the screens: its colours, the register's routes and profile row, and the
+  identicon placeholder;
 - `ist/civil/app/theme/` -- the six blue schemes and the brand pair, as `GizaColorSchemes`;
+- `ist/civil/compose/` -- civil.ist's own feature, the register of assets: `CivilistProductDatabase`,
+  its key store, repository, attestor, screens and view models, and the identicon;
 - the launchers: `CivilistApplication` and `MainActivity`, the desktop `Main.kt`, iOS's
   `MainViewController.kt`;
 - the manifest's application and activity, the icons, `app_name`, the desktop packaging and the
@@ -24,6 +29,11 @@ bug; the library takes the app's name from `GizaHost`, never spells one.
 
 A library change that would break civil.ist fails giza-kmp's canary job, which builds this
 repository against each giza-kmp PR, before civil.ist ever bumps.
+
+Code of civil.ist's own reaches the library only through its seams: `GizaExtensions` (kinds,
+`HostData`), `GizaUiExtensions` (colours, destinations, profile rows, avatar placeholder) and
+`HostDatabaseKeyFiles`. Where a feature needs a seam that does not exist, add it to giza-kmp; do
+not reach into the library's internals.
 
 ## Who civil.ist is does not move
 
@@ -53,7 +63,26 @@ through 72. Room reads neither the class name nor the package, and the file name
 key aliases (`giza_db_*`) never changed, so the library's own migrations carry an install forward.
 `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's exported schema and opens it
 through the library's `getRoomDatabase`; it migrates to whatever schema the submodule is at. Data
-of civil.ist's own would go in a database of its own, never in the library's (D4).
+of civil.ist's own is in `CivilistProductDatabase` (`civilist-product.db`), never in the library's (D4).
+
+## An asset attestation never leaves the device
+
+[docs/asset-management.md](docs/asset-management.md). A person's register of what they own is
+signed with their key as a kind 30450 and kept in `CivilistProductDatabase`, a database of
+civil.ist's own, never in the library's. `LocalOnlyKinds` names the kind, and civil.ist hands it to
+the library as a local-only `HostKind`, so every send path in the engine refuses it -- the EVENT
+frame builder, the relay pool, the gift-wrap and Marmot senders, a group signing proposal:
+
+```kotlin
+LocalOnlyKinds.refuse(kind, "a gift wrap")             // yes, in a send path of civil.ist's own
+const val ASSET_KIND = 30450                            // no -- say LocalOnlyKinds.ASSET_ATTESTATION
+```
+
+The register goes with a forgotten profile and a wiped device through `ProductHostData`, the
+`HostData` civil.ist gives the library. `./gradlew check` runs `docs/scripts/asset-audit.sh --check`,
+which fails on a network import under `assets/`, `AssetAttestation` named outside the register's own
+files, and the number spelled anywhere but `LocalOnlyKinds`; `AssetAttestationStaysHomeJvmTest`
+offers a real attestation to the library's send paths.
 
 ## Names
 
@@ -65,7 +94,7 @@ Giza is the library's name, so `mobi.giza.*` imports and `GizaRuntime`, `GizaApp
 fine. A string a person could read never says Giza or Bennu:
 
 ```kotlin
-GizaApp(navController, runtime, ui = CivilistUi)       // yes, the library's API
+GizaApp(navController, civilist.runtime, ui = civilist.ui)   // yes, the library's API
 Window(title = CivilistHost.appName)                   // yes
 Text("Open Giza")                                      // no
 ```
@@ -105,6 +134,8 @@ from the submodule's.
 
 - **No feature flags for implemented features.** Features ship always on; user-optional behaviour
   is a user preference, never a build flag.
+- **Keep `CivilistProductDatabase` civil.ist's.** civil.ist's tables never go in the library's
+  database (D4); a new one goes in `CivilistProductDatabase`, with a migration and an exported schema.
 - **No speculative modules.** `:composeApp` is the only module. The headless agent bridge is
   giza-kmp's `:giza-agent-bridge` and is not duplicated here.
 - **Small, reviewable PRs.** A library change and the bump that adopts it are separate PRs in

@@ -1,0 +1,214 @@
+package ist.civil.app
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
+import fr.acinq.phoenix.PhoenixGlobal
+import ist.civil.app.resources.Res
+import ist.civil.app.resources.assets
+import ist.civil.app.theme.CivilistColorSchemes
+import ist.civil.compose.assets.AssetAttestor
+import ist.civil.compose.database.CivilistProductDatabase
+import ist.civil.compose.database.repository.DatabaseAssetRepository
+import ist.civil.compose.managers.ProductDatabaseManager
+import ist.civil.compose.nostr.LocalOnlyKinds
+import ist.civil.compose.ui.composable.AssetScreen
+import ist.civil.compose.ui.composable.AssetsScreen
+import ist.civil.compose.ui.composable.CategoriesScreen
+import ist.civil.compose.ui.composable.EditAssetScreen
+import ist.civil.compose.ui.composable.LabelsScreen
+import ist.civil.compose.ui.composable.VerifyAttestationScreen
+import ist.civil.compose.ui.composable.navigation.routes.AssetRoute
+import ist.civil.compose.ui.composable.navigation.routes.AssetsRoute
+import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
+import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
+import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
+import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
+import ist.civil.compose.ui.composable.widgets.profile.rememberIdenticonPainter
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlinx.coroutines.flow.StateFlow
+import mobi.giza.compose.GizaGlobal
+import mobi.giza.compose.GizaRuntime
+import mobi.giza.compose.PlatformContext
+import mobi.giza.compose.extension.GizaExtensions
+import mobi.giza.compose.extension.HostData
+import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.identity.IdentityKind
+import mobi.giza.compose.ui.extension.AvatarPlaceholder
+import mobi.giza.compose.ui.extension.GizaUiExtensions
+import mobi.giza.compose.ui.extension.HostProfileItem
+import mobi.giza.compose.ui.platform.ComposePresentationServices
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * civil.ist in one process: the library's runtime, built with civil.ist's host and extensions, and
+ * what civil.ist adds beside it -- the register of assets (docs/asset-management.md) in a database of
+ * its own (giza-kmp's docs/giza-library.md, D4).
+ *
+ * One per process, like the runtime it holds: a background sync, a notification's action and the
+ * screens all reach the same database. Each launcher builds it through [getOrCreate].
+ */
+class CivilistApp private constructor(
+    val runtime: GizaRuntime,
+    val assets: CivilistAssets,
+) {
+    /** What civil.ist adds to the library's screens. */
+    val ui: GizaUiExtensions = GizaUiExtensions(
+        colorSchemes = CivilistColorSchemes,
+        destinations = { navController -> assetDestinations(navController, runtime, assets) },
+        profileItems = CivilistProfileItems,
+        avatarPlaceholder = CivilistAvatarPlaceholder,
+    )
+
+    @OptIn(ExperimentalAtomicApi::class)
+    companion object {
+        private val instance = AtomicReference<CivilistApp?>(null)
+
+        /**
+         * The process's civil.ist. [phoenixGlobal] is built by the launcher, whose platform knows how,
+         * until giza-library Phase 1 takes it away.
+         */
+        fun getOrCreate(platformContext: PlatformContext, phoenixGlobal: () -> PhoenixGlobal): CivilistApp {
+            instance.load()?.let { return it }
+            val gizaGlobal = GizaGlobal(platformContext = platformContext)
+            lateinit var runtime: GizaRuntime
+            val assets = CivilistAssets(gizaGlobal) { runtime.activeIdentity }
+            runtime = GizaRuntime.getOrCreate {
+                GizaRuntime(
+                    gizaGlobal = gizaGlobal,
+                    phoenixGlobal = phoenixGlobal(),
+                    host = CivilistHost,
+                    presentation = ComposePresentationServices,
+                    extensions = assets.extensions,
+                )
+            }
+            val made = CivilistApp(runtime, assets)
+            return if (instance.compareAndSet(null, made)) made else instance.load()!!
+        }
+    }
+}
+
+/**
+ * The register of assets on the signed-in profile's screen. The library shows it only where the
+ * profile can sign on this device (docs/asset-management.md, D4), as it does its own signing rows.
+ */
+val CivilistProfileItems: List<HostProfileItem> = listOf(
+    HostProfileItem(
+        key = "assets",
+        icon = Icons.Default.Inventory2,
+        label = { stringResource(Res.string.assets) },
+        route = { activeUserPublicKey -> AssetsRoute(activeUserPublicKey = activeUserPublicKey) },
+    ),
+)
+
+/** A deterministic Jdenticon for a profile without a picture. */
+val CivilistAvatarPlaceholder = AvatarPlaceholder { publicKey -> rememberIdenticonPainter(seed = publicKey) }
+
+/**
+ * The register goes with a forgotten profile and a wiped device (docs/asset-management.md, Phase 7):
+ * owed durably before the library deletes anything, erased after.
+ */
+class ProductHostData(private val productDatabase: () -> CivilistProductDatabase) : HostData {
+    override suspend fun prepareForget(publicKey: HexKey) = productDatabase().prepareForgetOwner(publicKey)
+    override suspend fun forget(publicKey: HexKey) = productDatabase().forgetOwner(publicKey)
+    override suspend fun prepareWipe() = productDatabase().prepareWipeData()
+    override suspend fun wipe() = productDatabase().wipeData()
+}
+
+/**
+ * The register of assets: its database, the repository over it, the attestor that signs, and what
+ * the library is told about it -- that kind 30450 never leaves the device, and that the register
+ * goes with a forgotten profile or a wiped device.
+ */
+class CivilistAssets(
+    gizaGlobal: GizaGlobal,
+    private val activeIdentity: () -> StateFlow<Identity?>,
+) {
+    val productDatabaseManager: ProductDatabaseManager = ProductDatabaseManager(gizaGlobal)
+
+    private val productDatabase: CivilistProductDatabase get() = productDatabaseManager.productDatabase
+
+    val extensions: GizaExtensions = GizaExtensions(
+        kinds = LocalOnlyKinds.HOST_KINDS,
+        data = ProductHostData { productDatabase },
+    )
+
+    val assetRepository: DatabaseAssetRepository by lazy {
+        DatabaseAssetRepository(database = productDatabase, activeIdentity = activeIdentity())
+    }
+
+    /** Signs an asset and keeps the signature on the device. Given nothing that sends. */
+    val assetAttestor: AssetAttestor by lazy {
+        AssetAttestor(database = productDatabase, activeIdentity = activeIdentity())
+    }
+}
+
+/** The register's screens, in the library's graph (docs/asset-management.md, Phase 4). */
+private fun NavGraphBuilder.assetDestinations(
+    navController: NavHostController,
+    runtime: GizaRuntime,
+    assets: CivilistAssets,
+) {
+    composable<AssetsRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<AssetsRoute>()
+        AssetsScreen(
+            activeUserPublicKey = route.activeUserPublicKey,
+            assetRepository = assets.assetRepository,
+            attestor = assets.assetAttestor,
+            onNavigateToRoute = { next -> navController.navigate(route = next) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<CategoriesRoute> {
+        CategoriesScreen(
+            assetRepository = assets.assetRepository,
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<LabelsRoute> {
+        LabelsScreen(
+            assetRepository = assets.assetRepository,
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<VerifyAttestationRoute> {
+        VerifyAttestationScreen(onNavigateBack = { navController.popBackStack() })
+    }
+    composable<AssetRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<AssetRoute>()
+        AssetScreen(
+            activeUserPublicKey = route.activeUserPublicKey,
+            assetId = route.assetId,
+            assetRepository = assets.assetRepository,
+            attestor = assets.assetAttestor,
+            onNavigateToRoute = { next -> navController.navigate(route = next) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<EditAssetRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<EditAssetRoute>()
+        EditAssetScreen(
+            assetId = route.assetId,
+            assetRepository = assets.assetRepository,
+            attestor = assets.assetAttestor,
+            isRemoteSigner = { runtime.activeIdentity.value?.kind == IdentityKind.RemoteSigner },
+            initialCategoryId = route.categoryId,
+            onSaved = { id ->
+                if (route.assetId == null) {
+                    // Replace the form with the asset it made, so back returns to the list.
+                    navController.navigate(route = AssetRoute(route.activeUserPublicKey, id)) {
+                        popUpTo<EditAssetRoute> { inclusive = true }
+                    }
+                } else {
+                    navController.popBackStack()
+                }
+            },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+}

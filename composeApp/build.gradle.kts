@@ -10,6 +10,10 @@ val gizaUi = "mobi.giza:giza-ui:$gizaVersion"
 
 plugins {
     alias(libs.plugins.androidApplication)
+    // civil.ist's own database, CivilistProductDatabase: the register of assets
+    // (docs/asset-management.md). The library's database takes no host tables (D4).
+    alias(libs.plugins.androidx.room3)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
@@ -93,6 +97,12 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.navigation.compose)
+            implementation(libs.androidx.room3.runtime)
+            implementation(libs.androidx.sqlite.bundled)
+            implementation(libs.androidx.lifecycle.viewmodelCompose)
+            implementation(libs.androidx.lifecycle.runtimeCompose)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.compose.material.icons.extended)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
             implementation(libs.kermit)
@@ -116,6 +126,8 @@ kotlin {
             implementation(libs.kotlin.testJunit)
             // CivilistDatabaseUpgradeJvmTest builds civil.ist's v65 aux.db on a bare connection.
             implementation(libs.androidx.sqlite.bundled)
+            // The asset tests' preferences, as the engine's own tests make them.
+            implementation(libs.androidx.datastore.preferences)
         }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
@@ -265,6 +277,18 @@ android {
 dependencies {
     debugImplementation(libs.compose.uiTooling)
     debugImplementation(libs.compose.uiTestManifest)
+    add("kspAndroid", libs.androidx.room3.compiler)
+    // These configurations only exist when the ios targets are declared, which the kotlin block
+    // above does only on a mac.
+    if (org.gradle.internal.os.OperatingSystem.current().isMacOsX) {
+        add("kspIosSimulatorArm64", libs.androidx.room3.compiler)
+        add("kspIosArm64", libs.androidx.room3.compiler)
+    }
+    add("kspJvm", libs.androidx.room3.compiler)
+}
+
+room3 {
+    schemaDirectory("$projectDir/schemas")
 }
 
 /**
@@ -306,6 +330,18 @@ val librarySyncAudit = tasks.register("librarySyncAudit") {
     bashCheck("docs/scripts/library-sync-audit.sh", "The Magpie lock or the catalogue has drifted from giza-kmp's. See the report above.")
 }
 tasks.named("check") { dependsOn(librarySyncAudit) }
+
+/**
+ * That an asset attestation never leaves the device (docs/asset-management.md, Phase 3): no network
+ * import under assets/, AssetAttestation named only where the register lives, and kind 30450 spelled
+ * only in LocalOnlyKinds.
+ */
+val assetAudit = tasks.register("assetAudit") {
+    group = "verification"
+    description = "Checks that an asset attestation has no path off the device."
+    bashCheck("docs/scripts/asset-audit.sh", "An asset attestation has a path off the device. See the report above.")
+}
+tasks.named("check") { dependsOn(assetAudit) }
 
 fun Task.bashCheck(scriptPath: String, failure: String) {
     val script = rootProject.layout.projectDirectory.file(scriptPath).asFile

@@ -55,7 +55,7 @@ import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
 import mobi.giza.compose.PlatformContext
 import ist.civil.app.CivilistHost
-import ist.civil.app.CivilistUi
+import ist.civil.app.CivilistApp
 import ist.civil.app.theme.CivilistColorSchemes
 import ist.civil.app.resources.Res as AppRes
 import ist.civil.app.resources.civilist_logo
@@ -182,28 +182,21 @@ fun main() {
                         val navController = rememberNavController()
                         // After the passphrase, never before: the runtime's database and engines are
                         // the first things that read the key store. docs/notifications-and-background-sync.md, D4.
-                        val runtime = remember {
+                        val civilist = remember {
                             // A minimised window is reported as stopped, which would close every
                             // subscription; a desktop process is not suspended, so it keeps them for as
                             // long as it runs. docs/notifications-and-background-sync.md, Phase 8.
                             AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
                             val platformContext = PlatformContext(appDir)
                             startPlatformNat64PrefixMonitoring(platformContext)
-                            GizaRuntime.getOrCreate {
-                                GizaRuntime(
-                                    gizaGlobal = GizaGlobal(platformContext = platformContext),
-                                    phoenixGlobal = PhoenixGlobal(
-                                        ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
-                                    ),
-                                    host = CivilistHost,
-                                    presentation = mobi.giza.compose.ui.platform.ComposePresentationServices,
-                                )
+                            CivilistApp.getOrCreate(platformContext) {
+                                PhoenixGlobal(ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir))
                             }
                         }
                         GizaApp(
                             navController = navController,
-                            runtime = runtime,
-                            ui = CivilistUi,
+                            runtime = civilist.runtime,
+                            ui = civilist.ui,
                         )
                     } else {
                         PassphraseGate(appDir = appDir, onUnlocked = { unlocked = true })

@@ -7,7 +7,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import kotlin.test.assertSame
 
 /**
  * That civil.ist on the library is the civil.ist people already installed (docs/civilist-fork.md).
@@ -46,7 +45,6 @@ class CivilistHostJvmTest {
 
     @Test
     fun `the screens draw in civil_ist's blue`() {
-        assertSame(CivilistColorSchemes, CivilistUi.colorSchemes)
         // docs/civilist-fork.md, D9: the primary is the brand colour itself.
         assertEquals(Color(0xFF2563EB), CivilistColorSchemes.light.primary)
     }

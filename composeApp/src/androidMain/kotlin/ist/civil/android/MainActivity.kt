@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.compose.rememberNavController
-import ist.civil.app.CivilistUi
 import mobi.giza.android.background.StayConnectedService
 import mobi.giza.compose.ui.GizaApp
 import mobi.giza.compose.bunker.NostrConnectDeepLinks
@@ -37,7 +36,8 @@ class MainActivity : ComponentActivity() {
 
         // The application's runtime, not one of our own: an activity recreated over a living
         // process used to build a second set of repositories and a second PhoenixGlobal here.
-        val runtime = (application as CivilistApplication).runtime
+        val civilist = (application as CivilistApplication).civilist
+        val runtime = civilist.runtime
 
         tapped(intent)
         handleNostrConnect(intent)
@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
                 GizaApp(
                     navController = navController,
                     runtime = runtime,
-                    ui = CivilistUi,
+                    ui = civilist.ui,
                 )
             }
         }
