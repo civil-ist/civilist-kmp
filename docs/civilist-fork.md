@@ -482,18 +482,23 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    the environment on the desktop, the `Info.plist` key on iOS, and on Android the build's
    `-Pcivilist.dmRelays` / `CIVILIST_DM_RELAYS`, passed as `dmRelayOverrides` from `BuildConfig`.
 
-**What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way.
-On an install over civil.ist 0.1.x: the stay-connected switch (`civilist_background` preferences)
-reads as off until turned on again; the periodic sync re-registers as `giza-background-sync`, and
-the old `civilist-background-sync` entry names a worker class that no longer exists; two markers
-in `aux.db`, `__civilist_wal_scrub__` (a pending scrub after an isolated leave) and
-`__civilist_revoked_link_preview__` (revoked link-preview tombstones), are no longer read; and the
-placeholder-profile anchor hashes `giza:` rather than `civilist:`. None of these loses a profile,
-a key or a group. Each wants a one-time step on upgrade -- in the host, or as a library seam -- and
-is listed as open below.
+**What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way. On
+an install over civil.ist 0.1.x: the stay-connected switch (`civilist_background` preferences) reads
+as off until turned on again; the periodic sync re-registers as `giza-background-sync`, and
+`CivilistApplication` cancels the old `civilist-background-sync` entry, whose worker class no longer
+exists, at every launch; two markers in `aux.db`, `__civilist_wal_scrub__` (a pending scrub after an
+isolated leave) and `__civilist_revoked_link_preview__` (revoked link-preview tombstones), are no
+longer read; and the placeholder-profile anchor hashes `giza:` rather than `civilist:`. None of
+these loses a profile, a key or a group. Each of the others wants a one-time step on upgrade -- in
+the host, or as a library seam -- and is listed as open below.
 
-**Not verified here:** an Android install over civil.ist 0.1.0 with real profiles; an iOS build,
-which needs a Mac; a civil.ist and a Giza member exchanging a file over WebTorrent.
+**iOS** was built on a Mac at `ecefcc66` (giza-kmp `57223c5d`): `linkDebugFrameworkIosArm64` and an
+unsigned `xcodebuild` of `Civilist.app` both succeed. On a cold checkout with Xcode 26.5, link the
+framework before `xcodebuild`, or the nested build of the crypto and secp256k1 natives crashes
+`SWBBuildService`.
+
+**Not verified here:** an Android install over civil.ist 0.1.0 with real profiles; a civil.ist and a
+Giza member exchanging a file over WebTorrent.
 
 ## Order, and what can run in parallel
 

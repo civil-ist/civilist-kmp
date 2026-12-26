@@ -1,6 +1,7 @@
 package ist.civil.android
 
 import android.app.Application
+import androidx.work.WorkManager
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
@@ -52,6 +53,12 @@ class CivilistApplication: Application() {
         ) { phoenixGlobal }
         runtime = civilist.runtime
 
+        // civil.ist before the library scheduled its own worker, ist.civil.android.background.
+        // BackgroundSyncWorker, as this unique work. That class is gone, so an install upgraded from
+        // 0.1.0 would keep a periodic request WorkManager can never run. The library's worker below
+        // takes over; cancelling a name with no work is a no-op.
+        WorkManager.getInstance(this).cancelUniqueWork(LEGACY_BACKGROUND_SYNC_WORK)
+
         // Every launch, so a schedule lost to a cleared app or a reinstall comes back. KEEP leaves
         // one already there alone. docs/notifications-and-background-sync.md, Phase 10.
         BackgroundSyncWorker.schedule(this)
@@ -61,5 +68,10 @@ class CivilistApplication: Application() {
 
     fun getPhoenixGlobal(): PhoenixGlobal {
         return phoenixGlobal
+    }
+
+    private companion object {
+        /** The unique work civil.ist 0.1.0 scheduled its own background sync as. */
+        const val LEGACY_BACKGROUND_SYNC_WORK = "civilist-background-sync"
     }
 }
