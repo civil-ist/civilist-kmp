@@ -1,10 +1,10 @@
-# Material Design conformance, as a gate rather than a habit.
+# civil.ist's own checks, on the Gitea remote.
 #
-# docs/material-design-conformance.md drove nine classes of defect to zero across eight
-# phases. Every one of them is the kind that comes back one call site at a time -- a
-# hardcoded colour on a screen somebody was in a hurry on, a `10.dp` typed rather than
-# reached for -- and none of them is visible in a diff unless a reviewer is looking for it.
-# The budgets in docs/scripts/m3-audit.sh are what look.
+# The Material Design budgets, the wallet audit and the Magpie lock audit moved to giza-kmp with the
+# code they guard (giza-kmp's docs/giza-library.md, Phase 7): civil.ist's screens are the library's,
+# and giza-kmp's CI holds them. What is left here is what belongs to civil.ist -- its brand audit over
+# its own code, and that its lock and catalogue are the submodule's -- and that the app builds on the
+# pinned library. The file keeps its old name so the branch rules that name its jobs still match.
 #
 # Gitea Actions, because the remote is a Gitea instance. The syntax is GitHub Actions'; a
 # runner has to be registered against the repository for either job to run at all.
@@ -27,37 +27,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Grep over the source tree. No gradle, no android SDK, no submodules, and no network:
-  # this job is why the audit is a shell script rather than a gradle plugin, and it should
-  # stay runnable on a bare container.
+  # Grep and cmp over the source tree: no gradle, no android SDK, no network. The giza-kmp submodule
+  # is checked out one level deep, for the lock and catalogue it pins; its own submodules are not.
   budgets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          submodules: false
+          submodules: true
           persist-credentials: false
 
-      - name: Check the conformance budgets
-        run: docs/scripts/m3-audit.sh --check
-
-      # Not Material Design, but the same kind of check: grep, no gradle. Bennu may only be
-      # named in comments, and Giza in comments or as protocol that says so under a
-      # brand-exempt: comment (docs/civilist-fork.md, Phase 6; docs/giza-rebrand.md, Phase 6).
+      # Bennu may only be named in comments, and Giza only in a comment, an identifier of the
+      # library's, or protocol that says so under a brand-exempt: comment (docs/civilist-fork.md).
       - name: Check where Giza and Bennu are still named
         run: docs/scripts/brand-audit.sh --check
 
-      # And that the wallets stay removed (docs/giza-wallet-removal.md, Phase 8).
-      - name: Check that no wallet has come back
-        run: docs/scripts/wallet-audit.sh --check
-
-      # Verify Magpie dependency lock covers every target (including iOS) and stays frozen.
-      - name: Check Magpie lock completeness and freeze
-        run: docs/scripts/magpie-lock-audit.sh --check
+      # The Magpie lock and the version catalogue are the submodule's (giza-kmp's adopting.md, step 1).
+      - name: Check the lock and catalogue match giza-kmp
+        run: docs/scripts/library-sync-audit.sh --check
 
   # The assertions that need a compiler. Much heavier than the job above: the composite
-  # build reaches four levels of submodule and cross-compiles secp256k1's C sources, so a
+  # build reaches giza-kmp and, through it, four levels of submodule, and cross-compiles
+  # secp256k1's C sources, so a
   # cold run is minutes rather than seconds. Split out so a runner can be pointed at
   # `budgets` alone where that is all the capacity there is for.
   tests:
@@ -66,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # The chain is lightning-kmp-app -> experimental/lightning-kmp ->
+          # The chain is giza-kmp -> lightning-kmp-app -> experimental/lightning-kmp ->
           # experimental/bitcoin-kmp -> experimental/secp256k1-kmp -> native/secp256k1.
           # Without every level, gradle fails during configuration with
           # "Project with path ':library' not found", which reads like a build script
@@ -84,7 +76,7 @@ jobs:
       # "SDK location not found" during configuration.
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
 
-      - name: Theme, layout and motion tests
+      - name: civil.ist's JVM tests (host, launchers, the v65 upgrade)
         run: ./gradlew :composeApp:jvmTest --no-daemon
 
       - name: Android compilation

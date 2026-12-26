@@ -20,7 +20,8 @@
 		<string>ist.civil.refresh</string>
 		<string>ist.civil.sync</string>
 	</array>
-	<key>CIVILIST_DM_RELAYS</key>
+	<!-- brand-exempt: the key giza-core's Platform.env reads; the build setting stays civil.ist's -->
+	<key>GIZA_DM_RELAYS</key>
 	<string>$(CIVILIST_DM_RELAYS)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>civil.ist uses the camera to scan nostrconnect QR codes for group remote signing.</string>

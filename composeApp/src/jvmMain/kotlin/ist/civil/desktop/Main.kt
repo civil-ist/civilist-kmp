@@ -32,39 +32,42 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
-import ist.civil.compose.ui.composable.widgets.UiTestTags
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.security.JvmKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ist.civil.compose.CivilistApp
-import ist.civil.compose.CivilistGlobal
-import ist.civil.compose.AppLifecycle
-import ist.civil.compose.notifications.DesktopNotifier
-import ist.civil.compose.resources.still_running
-import ist.civil.compose.resources.still_running_detail
-import ist.civil.compose.resources.tray_open
-import ist.civil.compose.resources.tray_quit
+import mobi.giza.compose.ui.GizaApp
+import mobi.giza.compose.GizaGlobal
+import mobi.giza.compose.AppLifecycle
+import mobi.giza.compose.notifications.DesktopNotifier
+import mobi.giza.compose.resources.still_running
+import mobi.giza.compose.resources.still_running_detail
+import mobi.giza.compose.resources.tray_open
+import mobi.giza.compose.resources.tray_quit
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
 import java.awt.SystemTray
-import ist.civil.compose.CivilistRuntime
-import ist.civil.compose.network.startPlatformNat64PrefixMonitoring
-import ist.civil.compose.PlatformContext
-import ist.civil.compose.defaultCivilistDir
-import ist.civil.compose.security.DesktopKeyStoreBootstrap
-import ist.civil.compose.security.DesktopProfileLock
-import ist.civil.compose.security.DesktopStoragePermissions
-import ist.civil.compose.resources.Res
-import ist.civil.compose.resources.app_name
-import ist.civil.compose.resources.compose_multiplatform
-import ist.civil.compose.resources.unlock_s
+import mobi.giza.compose.GizaRuntime
+import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
+import mobi.giza.compose.PlatformContext
+import ist.civil.app.CivilistHost
+import ist.civil.app.CivilistUi
+import ist.civil.app.theme.CivilistColorSchemes
+import ist.civil.app.resources.Res as AppRes
+import ist.civil.app.resources.civilist_logo
+import mobi.giza.compose.defaultAppDataDir
+import mobi.giza.compose.security.DesktopKeyStoreBootstrap
+import mobi.giza.compose.security.DesktopProfileLock
+import mobi.giza.compose.security.DesktopStoragePermissions
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.unlock_s
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import ist.civil.compose.ui.theme.CivilistTheme
+import mobi.giza.compose.ui.theme.GizaTheme
 import java.awt.Dimension
 import java.io.File
 import kotlin.system.exitProcess
@@ -81,7 +84,7 @@ import kotlin.system.exitProcess
  *    keeps a single place on disk rather than two named after different projects.
  */
 fun main() {
-    val rawAppDir = defaultCivilistDir()
+    val rawAppDir = defaultAppDataDir(CivilistHost.desktopDataDirName)
     val profileLock = try {
         DesktopProfileLock.acquire(rawAppDir)
     } catch (e: IllegalStateException) {
@@ -99,8 +102,8 @@ fun main() {
             val trayState = rememberTrayState()
             var windowVisible by remember { mutableStateOf(true) }
             var toldStillRunning by remember { mutableStateOf(false) }
-            val appName = stringResource(Res.string.app_name)
-            val stillRunning = stringResource(Res.string.still_running)
+            val appName = CivilistHost.appName
+            val stillRunning = stringResource(Res.string.still_running, appName)
             val stillRunningDetail = stringResource(Res.string.still_running_detail)
 
             // A hidden window is nobody looking, whatever its lifecycle says; the policy posts for the
@@ -116,7 +119,7 @@ fun main() {
                     onDispose { DesktopNotifier.sink = null }
                 }
                 Tray(
-                    icon = painterResource(Res.drawable.compose_multiplatform),
+                    icon = painterResource(AppRes.drawable.civilist_logo),
                     state = trayState,
                     tooltip = appName,
                     onAction = { windowVisible = true },
@@ -142,10 +145,10 @@ fun main() {
                 visible = windowVisible,
                 title = appName,
                 // The title bar and taskbar on Windows and X11. It is the in-app logo, the same one
-                // the QR codes carry. The installers' icons are the .icns/.ico/.png named in
-                // build.gradle.kts; the macOS dock and GNOME on Wayland take theirs from the bundle
-                // and the installed .desktop file, never from here (docs/giza-app-icon.md, Phase 4).
-                icon = painterResource(Res.drawable.compose_multiplatform),
+                // civil.ist's braces, from this app's own resources. The installers' icons are the
+                // .icns/.ico/.png named in build.gradle.kts; the macOS dock and GNOME on Wayland take
+                // theirs from the bundle and the installed .desktop file, never from here.
+                icon = painterResource(AppRes.drawable.civilist_logo),
                 // 1100dp is the expanded breakpoint -- 840 to 1199 -- which is the narrowest window
                 // M3 recommends two panes in, and so the smallest opening size at which a desktop
                 // user sees a desktop layout rather than a phone one stretched. It used to open at
@@ -165,16 +168,16 @@ fun main() {
                 // 400x600 is the narrowest window the phase's acceptance widths name.
                 LaunchedEffect(window) { window.minimumSize = Dimension(400, 600) }
 
-                // CivilistTheme wraps both branches, not just the app. PassphraseGate used to sit
-                // beside CivilistApp -- which applies the theme itself -- so it composed under the
+                // GizaTheme wraps both branches, not just the app. PassphraseGate used to sit
+                // beside GizaApp -- which applies the theme itself -- so it composed under the
                 // default MaterialTheme and its colorScheme and typography were baseline M3
                 // rather than this app's. It is the first screen a desktop user sees.
                 //
-                // CivilistApp still applies CivilistTheme, so the unlocked branch is wrapped twice.
-                // That is deliberate: android and ios enter through CivilistApp and would lose the
+                // GizaApp still applies GizaTheme, so the unlocked branch is wrapped twice.
+                // That is deliberate: android and ios enter through GizaApp and would lose the
                 // theme entirely if it moved out, and a second application of the same values
                 // costs one composition of a CompositionLocalProvider.
-                CivilistTheme {
+                GizaTheme(colorSchemes = CivilistColorSchemes) {
                     if (unlocked) {
                         val navController = rememberNavController()
                         // After the passphrase, never before: the runtime's database and engines are
@@ -186,18 +189,21 @@ fun main() {
                             AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
                             val platformContext = PlatformContext(appDir)
                             startPlatformNat64PrefixMonitoring(platformContext)
-                            CivilistRuntime.getOrCreate {
-                                CivilistRuntime(
-                                    civilistGlobal = CivilistGlobal(platformContext = platformContext),
+                            GizaRuntime.getOrCreate {
+                                GizaRuntime(
+                                    gizaGlobal = GizaGlobal(platformContext = platformContext),
                                     phoenixGlobal = PhoenixGlobal(
                                         ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
                                     ),
+                                    host = CivilistHost,
+                                    presentation = mobi.giza.compose.ui.platform.ComposePresentationServices,
                                 )
                             }
                         }
-                        CivilistApp(
+                        GizaApp(
                             navController = navController,
                             runtime = runtime,
+                            ui = CivilistUi,
                         )
                     } else {
                         PassphraseGate(appDir = appDir, onUnlocked = { unlocked = true })
@@ -272,7 +278,7 @@ internal fun PassphraseGate(appDir: File, onUnlocked: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                stringResource(Res.string.unlock_s, stringResource(Res.string.app_name)),
+                stringResource(Res.string.unlock_s, CivilistHost.appName),
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(

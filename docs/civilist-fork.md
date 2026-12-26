@@ -7,6 +7,12 @@ packages move from `mobi.giza.{compose,android,desktop,bridge,marmot.core}` to
 **civil.ist**, and the icon is a pair of white braces on blue — the same braces the app already
 draws around a group's name ([group-name-braces.md](./group-name-braces.md)).
 
+> **Superseded by the library (December 2026).** civil.ist no longer carries a renamed copy of
+> Giza's code. Giza's code became giza-kmp's library, and civil.ist builds on it from the
+> `giza-kmp` submodule ([Phase 10](#phase-10--civilist-on-the-giza-library)). This document is the
+> record of the fork: the names it chose, and which of them were load-bearing, still hold, and
+> `CivilistHost` carries them. The rename script and the per-fork audits are gone.
+
 This is the fifth name the code has carried (Mantra, Curated, Curare, Bennu, Giza) and its second
 fork. [giza-rebrand.md](./giza-rebrand.md) is the precedent, and this plan follows its shape on
 purpose: most of what made that fork more than a find-and-replace applies again. Read it first.
@@ -414,41 +420,58 @@ platform; `ColorSchemeContrastTest` passes; a phone camera reads a QR code from 
 | the `client` tags | inspect a kind:30443 and a relay list | `["client","civilist"]` and `["client","civil.ist"]` |
 | governance | a PR to `civilist` approved by the governed group, with members on either app | `civilist-pr-quorum` passes |
 
-## Phase 9 — following Giza
+## Phase 9 — following Giza (superseded)
 
-Ongoing, while D1 holds. As Giza follows Bennu since the wallets went, by cherry-pick:
+civil.ist followed Giza by cherry-pick and `civilist-rename.sh` until it adopted the library. It
+added no Room schema version of its own while it did, which is why Phase 10 could open its
+databases through the library's migrations: civil.ist's schemas 65 to 72 are Giza's, identity hash
+for identity hash. A fix now goes into giza-kmp, and civil.ist takes it by moving the submodule.
 
-```bash
-git fetch giza
-```
+## Phase 10 — civil.ist on the Giza library
 
-```bash
-git cherry-pick -X find-renames=30% -x <giza-commit>
-```
+giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
+`docs/library/adopting.md`.
 
-```bash
-docs/scripts/civilist-rename.sh
-```
+1. **The library.** `giza-kmp` is a submodule pinned to a commit of its `giza` branch, with its
+   own submodules (`lightning-kmp-app`, `libtorrent-kmp`); civil.ist's own copies of those two
+   went. `settings.gradle.kts` keeps the Magpie block, unchanged, and `includeBuild("giza-kmp")`
+   substitutes `mobi.giza:giza-core` and `mobi.giza:giza-ui` with its projects. `gradle/magpie.lock`
+   and `gradle/libs.versions.toml` are the submodule's, checked by `library-sync-audit.sh`.
+2. **What went.** All of `composeApp` the library owns -- about 1,560 Kotlin files and 356,000
+   lines, the Room schemas, the string catalogue -- and `civilist-marmot-core`, which giza-kmp's
+   `giza-marmot-core` replaces. `civilist-agent-bridge` had already gone (`49b34255`). Scripts:
+   `civilist-rename.sh`, `giza-rename.sh`, the M3 audit and its tools, `wallet-audit.sh`,
+   `marmot-kmp-imports.sh`, `magpie-lock-audit.sh`, `recovery-code-keys.py`; giza-kmp holds each.
+3. **What stayed.** The launchers, rebuilt on giza-kmp's own: `CivilistApplication`, `MainActivity`,
+   the desktop `Main.kt`, iOS's `MainViewController.kt`; the manifest's application and activity
+   (the engine's permissions, receiver and service merge in from giza-core's), the icons,
+   `app_name`, backups off; the desktop icons and installers; the release configuration.
+4. **`CivilistHost`.** The `GizaHost` with the constants of Phases 2 and 4: `civil.ist` as name,
+   `client` tag and NIP-46 name, `civilist` as KeyPackage client and desktop directory,
+   `https://civil.ist` as NIP-46 URL. Each launcher hands it to `GizaRuntime` with
+   `ComposePresentationServices`; Android's `PlatformContext` carries `ic_launcher_monochrome`.
+5. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
+   through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
+6. **The database.** `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's own
+   exported schema, opens it through the library's `getRoomDatabase` and checks it reaches the
+   library's current schema with its rows; a second test pins civil.ist's 65 and 72 to the
+   library's identity hashes.
+7. **iOS.** The Swift side builds the runtime at launch (`civilistRuntime()`), as Giza's does, and
+   `Info.plist` gives `CIVILIST_DM_RELAYS` to the key the library reads, `GIZA_DM_RELAYS`. Android's
+   and the JVM's DM-relay override is now giza-core's `-Pgiza.dmRelays` / `GIZA_DM_RELAYS`.
 
-The lower rename threshold is not optional. A short file that changed on both sides -- in a
-dry run, `UserAgent.kt`, whose package line moved and whose names Phase 4 changed -- falls
-under git's default 50% and arrives as "deleted by us"; at 30% the change lands on the
-renamed file. The dry run also found the script re-rewriting history sentences that spelled
-`GizaTheme` and `GizaNavHost` on purpose; they now say "Giza's own", so a re-run over the
-tree changes nothing. A comment that has to name a Giza identifier should do the same.
+**What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way.
+On an install over civil.ist 0.1.x: the stay-connected switch (`civilist_background` preferences)
+reads as off until turned on again; the periodic sync re-registers as `giza-background-sync`, and
+the old `civilist-background-sync` entry names a worker class that no longer exists; two markers
+in `aux.db`, `__civilist_wal_scrub__` (a pending scrub after an isolated leave) and
+`__civilist_revoked_link_preview__` (revoked link-preview tombstones), are no longer read; and the
+placeholder-profile anchor hashes `giza:` rather than `civilist:`. None of these loses a profile,
+a key or a group. Each wants a one-time step on upgrade -- in the host, or as a library seam -- and
+is listed as open below.
 
-Then `./gradlew check`: the M3 audit, the wallet guard and both brand rules. A Giza commit that adds
-a user-facing *Giza* string or a new `giza-` protocol tag fails it, and someone either words it for
-civil.ist or exempts it at the site.
-
-Schema versions are where following goes wrong. **civil.ist adds no Room schema version of its
-own while it follows Giza**, so Giza's migrations apply as they are and the newest file in the
-schema directory keeps Giza's number. If civil.ist ever needs its own, it diverges for good from
-that point, and every later Giza schema change is ported by hand under civil.ist's next number.
-Decide that consciously, not in a feature PR.
-
-Fixes for both apps are cheaper written in Giza and picked here than the other way round: a pick
-from civil.ist to Giza reverses the whole rename.
+**Not verified here:** an Android install over civil.ist 0.1.0 with real profiles; an iOS build,
+which needs a Mac; a civil.ist and a Giza member exchanging a file over WebTorrent.
 
 ## Order, and what can run in parallel
 

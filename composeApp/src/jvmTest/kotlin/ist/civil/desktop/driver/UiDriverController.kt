@@ -7,7 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
-import ist.civil.compose.ui.composable.widgets.UiTestTags
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption

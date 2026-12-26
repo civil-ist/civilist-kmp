@@ -11,6 +11,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // The runtime, with civil.ist's host, before anything can need it: a background task or a
+        // notification action reaches the library's one runtime and must find it built.
+        _ = MainViewControllerKt.civilistRuntime()
         UNUserNotificationCenter.current().delegate = self
         BackgroundSync.register()
         return true

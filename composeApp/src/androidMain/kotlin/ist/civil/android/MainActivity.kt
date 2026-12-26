@@ -11,13 +11,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.compose.rememberNavController
-import ist.civil.android.BuildConfig
-import ist.civil.android.background.StayConnectedService
-import ist.civil.compose.CivilistApp
-import ist.civil.compose.bunker.NostrConnectDeepLinks
-import ist.civil.compose.bunker.GroupBunkerNostrConnectUri
-import ist.civil.compose.identity.remote.Nip55AndroidBridge
-import ist.civil.compose.notifications.NotificationTaps
+import ist.civil.app.CivilistUi
+import mobi.giza.android.background.StayConnectedService
+import mobi.giza.compose.ui.GizaApp
+import mobi.giza.compose.bunker.NostrConnectDeepLinks
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.identity.remote.Nip55AndroidBridge
+import mobi.giza.compose.notifications.NotificationTaps
 
 internal fun rootAccessibilityModifier(enableTestTagsAsResourceId: Boolean): Modifier =
     if (enableTestTagsAsResourceId) {
@@ -54,9 +54,10 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = rootAccessibilityModifier(BuildConfig.DEBUG),
             ) {
-                CivilistApp(
+                GizaApp(
                     navController = navController,
                     runtime = runtime,
+                    ui = CivilistUi,
                 )
             }
         }
