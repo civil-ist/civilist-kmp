@@ -360,18 +360,19 @@ tasks.named("check") { dependsOn(assetAudit) }
 fun Task.bashCheck(scriptPath: String, failure: String) {
     val script = rootProject.layout.projectDirectory.file(scriptPath).asFile
     val projectDirectory = rootProject.layout.projectDirectory.asFile
+    // Fails closed: an audit that cannot run is a failed audit, never a skipped one.
     doLast {
+        if (!script.isFile) throw GradleException("$name: missing audit script ${script.absolutePath}")
         val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("$name: no bash found, skipping. Run $scriptPath --check by hand.")
-            return@doLast
-        }
+            ?: throw GradleException("$name requires bash at /bin/bash or /usr/bin/bash")
         val result = providers.exec {
             commandLine(bash, script.absolutePath, "--check")
             workingDir = projectDirectory
             isIgnoreExitValue = true
         }
         logger.lifecycle(result.standardOutput.asText.get())
+        val err = result.standardError.asText.get()
+        if (err.isNotBlank()) logger.error(err)
         if (result.result.get().exitValue != 0) throw GradleException(failure)
     }
 }

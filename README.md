@@ -16,9 +16,9 @@ civil.ist: its name, its colours, its launchers and its release identity.
 
 civil.ist began as a fork of [Giza](https://github.com/civil-ist/giza-kmp), which is a fork of
 [Bennu](https://code.sigidli.com/machankura/bennu-kmp), and all three still speak the same
-protocol. It no longer carries its own copy of Giza's code: Giza's code became the library
-civil.ist, Curare and Mantra build on (giza-kmp's `docs/giza-library.md`), and civil.ist was the
-first to adopt it. A group can have members on any of them, and a Giza or Bennu recovery code or phrase
+protocol. It no longer carries its own copy of Giza's code: Giza's code became a library
+(giza-kmp's `docs/giza-library.md`), meant for Giza, civil.ist, Curare and Mantra alike, and
+civil.ist is the first to adopt it. A group can have members on any of them, and a Giza or Bennu recovery code or phrase
 restored in civil.ist opens the same profile; the groups see it as a new device. The apps
 install side by side, each with its own data: civil.ist is `ist.civil.android`, `ist.civil.ios`
 and, on the desktop, its own data directory and installers.

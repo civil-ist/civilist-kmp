@@ -465,12 +465,14 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    - `GizaUiExtensions(profileActions)`: the register's row on the profile screen, `requiresSigning`
      so only where the profile can sign; its routes go in through `destinations`.
    - `HostDatabaseKeyFiles`: the at-rest key-file primitives `aux.db`'s key uses, public, so the
-     product DEK keeps exactly that protection without a copy of the code. #171 lacks it; it is on
-     giza-kmp branch `lib/host-database-key-files` (PR #174, `57223c5d`).
+     product DEK keeps exactly that protection without a copy of the code. It came in #174, which
+     also has a host seal only under the library's wrapping key and refuses the library's file names;
+     civil.ist seals under `KEY_NO_AUTH` and names its files `civilist-product-*`.
+   - `GizaUiExtensions(qrLogo)` (#173): civil.ist's braces in the middle of its QR codes
+     (`CivilistQrLogo`), as before the adoption.
    Its strings are civil.ist's own catalogue (`ist.civil.app.resources`), and `asset-audit.sh` is back,
    widened to the library's network packages.
-   **The submodule pins `57223c5d` (PR #174) until it merges into `giza`;** then it moves to `giza`'s
-   tip, as any bump does, before this lands on `civilist`.
+   The submodule pins `giza` at `bc0b9563`, the merge of #174.
 6. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
    through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
 7. **The database.** `CivilistDatabaseUpgradeJvmTest` builds a v65 `aux.db` from civil.ist's own
@@ -483,16 +485,26 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    `-Pcivilist.dmRelays` / `CIVILIST_DM_RELAYS`, passed as `dmRelayOverrides` from `BuildConfig`.
 
 **What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way. On
-an install over civil.ist 0.1.x: the stay-connected switch (`civilist_background` preferences) reads
-as off until turned on again; the periodic sync re-registers as `giza-background-sync`, and
-`CivilistApplication` cancels the old `civilist-background-sync` entry, whose worker class no longer
-exists, at every launch; two markers in `aux.db`, `__civilist_wal_scrub__` (a pending scrub after an
-isolated leave) and `__civilist_revoked_link_preview__` (revoked link-preview tombstones), are no
-longer read; and the placeholder-profile anchor hashes `giza:` rather than `civilist:`. None of
-these loses a profile, a key or a group. Each of the others wants a one-time step on upgrade -- in
-the host, or as a library seam -- and is listed as open below.
+an install over civil.ist 0.1.x:
 
-**iOS** was built on a Mac at `ecefcc66` (giza-kmp `57223c5d`): `linkDebugFrameworkIosArm64` and an
+- the periodic sync re-registers as `giza-background-sync`, and `CivilistApplication` cancels the
+  old `civilist-background-sync` entry, whose worker class no longer exists, at every launch;
+- the desktop profile lock is `.giza-profile.lock`, not `.civilist-profile.lock`, so a 0.1.x
+  process and the upgrade could both hold "the" lock over one data directory;
+- `aux.db`'s `__civilist_wal_scrub__` marker is no longer read, so a verified scrub owed after an
+  isolated leave is skipped;
+- `aux.db`'s `__civilist_revoked_link_preview__` tombstones are no longer read, so a revoked
+  link-preview broadcast is no longer recognised as revoked;
+- the stay-connected switch (`civilist_background` preferences) reads as off until turned on again;
+- the placeholder-profile anchor hashes `giza:` rather than `civilist:`, which can leave a
+  duplicate placeholder.
+
+None of these loses a profile, a key or a group. All but the first are the library's code, so each
+wants a library seam through which a host names its legacy spellings, and a one-time step on
+upgrade; they are listed as open below. The lock and the two `aux.db` markers block civil.ist's
+first release on the library.
+
+**iOS** was last built on a Mac at `ecefcc66` (giza-kmp `57223c5d`), before the bump to `bc0b9563`: `linkDebugFrameworkIosArm64` and an
 unsigned `xcodebuild` of `Civilist.app` both succeed. On a cold checkout with Xcode 26.5, link the
 framework before `xcodebuild`, or the nested build of the crypto and secp256k1 natives crashes
 `SWBBuildService`.
@@ -529,6 +541,11 @@ on a quiet day.
 
 ## Risks and open questions
 
+- **Legacy on-disk names** (Phase 10, "What moved on disk"). The desktop lock, the two `aux.db`
+  markers, the stay-connected preference and the placeholder-anchor input need a giza-kmp seam
+  through which civil.ist names its old spellings, and the library honours or migrates them. The
+  lock and the markers come first: until then an upgrade can skip an owed WAL scrub or forget a
+  link-preview revocation.
 - **A lowercase, dotted name.** `civil.ist` at the start of a sentence, as a file name, and in a
   screen reader ("civil dot ist"?). D4 keeps the dot out of file systems; the screen-reader
   pronunciation is worth a `contentDescription` decision before Phase 4 — it is the first thing

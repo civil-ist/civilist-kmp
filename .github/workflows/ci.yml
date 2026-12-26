@@ -42,12 +42,13 @@ jobs:
         run: git diff --check HEAD^ HEAD
 
       # The Material Design, wallet, Marmot and Magpie-lock audits are the library's and run in
-      # giza-kmp's CI. civil.ist checks its own names and that it pins what the library pins.
+      # giza-kmp's CI. civil.ist checks its own names, that an asset attestation has no path off the
+      # device, and that it pins what the library pins.
       - name: civil.ist's audits, debug APK and Android test build
         run: |
           ./gradlew \
             :composeApp:assembleDebug :composeApp:assembleDebugAndroidTest \
-            :composeApp:brandAudit :composeApp:librarySyncAudit \
+            :composeApp:brandAudit :composeApp:assetAudit :composeApp:librarySyncAudit \
             -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
@@ -73,9 +74,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
-      - name: composeApp jvmTest
+      - name: composeApp jvmTest and Android unit tests
         run: |
-          ./gradlew :composeApp:jvmTest \
+          ./gradlew :composeApp:jvmTest :composeApp:testDebugUnitTest \
             -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
@@ -84,6 +85,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jvm-test-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: composeApp/build/test-results/jvmTest/
+          path: |
+            composeApp/build/test-results/jvmTest/
+            composeApp/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 7

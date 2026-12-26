@@ -65,7 +65,17 @@ audit() {
     local name=$1 allow_exempt=$2
     local skip_tests=$3 strings_only=$4
     shift 4
-    git grep -lIi "$name" -- "$@" | while IFS= read -r path; do
+    # Fails closed: git grep exits 1 for no match and above 1 for an error, and an error or an awk
+    # that fails must not read as a clean tree.
+    local files status
+    files=$(git grep -lIi "$name" -- "$@")
+    status=$?
+    if (( status > 1 )); then
+        echo "brand-audit: git grep for $name failed (exit $status)" >&2
+        return 2
+    fi
+    [[ -z "$files" ]] && return 0
+    while IFS= read -r path; do
         if (( skip_tests )) && [[ "$path" =~ /src/[A-Za-z]*Test/|/src/test/ ]]; then
             continue
         fi
@@ -101,8 +111,8 @@ audit() {
                 }
                 print path ":" NR ":" $0
             }
-        ' "$path"
-    done
+        ' "$path" || { echo "brand-audit: awk failed on $path" >&2; return 2; }
+    done <<< "$files"
 }
 
 # Prints the listing and sets $count.
@@ -116,10 +126,18 @@ report() {
     fi
 }
 
-report "Bennu outside comments" "$(audit bennu 0 0 0 "${PATHS[@]}")"
+audit_failed=0
+violations=$(audit bennu 0 0 0 "${PATHS[@]}") || audit_failed=1
+report "Bennu outside comments" "$violations"
 bennu_count=$count
-report "Giza in civil.ist's strings outside brand-exempt blocks" "$(audit giza 1 1 1 "${GIZA_PATHS[@]}")"
+violations=$(audit giza 1 1 1 "${GIZA_PATHS[@]}") || audit_failed=1
+report "Giza in civil.ist's strings outside brand-exempt blocks" "$violations"
 giza_count=$count
+
+if (( audit_failed )); then
+    echo "brand-audit could not scan the tree; the counts above are not a result." >&2
+    exit 2
+fi
 
 failed=0
 if (( CHECK && bennu_count > 0 )); then

@@ -3,7 +3,8 @@
 # The Material Design budgets, the wallet audit and the Magpie lock audit moved to giza-kmp with the
 # code they guard (giza-kmp's docs/giza-library.md, Phase 7): civil.ist's screens are the library's,
 # and giza-kmp's CI holds them. What is left here is what belongs to civil.ist -- its brand audit over
-# its own code, and that its lock and catalogue are the submodule's -- and that the app builds on the
+# its own code, that an asset attestation has no path off the device, and that its lock and
+# catalogue are the submodule's -- and that the app builds on the
 # pinned library. The file keeps its old name so the branch rules that name its jobs still match.
 #
 # Gitea Actions, because the remote is a Gitea instance. The syntax is GitHub Actions'; a
@@ -42,6 +43,11 @@ jobs:
       # library's, or protocol that says so under a brand-exempt: comment (docs/civilist-fork.md).
       - name: Check where Giza and Bennu are still named
         run: docs/scripts/brand-audit.sh --check
+
+      # No network import under assets/, AssetAttestation only in the register, kind 30450 only in
+      # LocalOnlyKinds (docs/asset-management.md).
+      - name: Check an asset attestation has no path off the device
+        run: docs/scripts/asset-audit.sh --check
 
       # The Magpie lock and the version catalogue are the submodule's (giza-kmp's adopting.md, step 1).
       - name: Check the lock and catalogue match giza-kmp

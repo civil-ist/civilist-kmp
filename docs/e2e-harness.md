@@ -2,9 +2,10 @@
 
 > **Repository ownership note:** The duplicated `:civilist-agent-bridge` Gradle module and its
 > `BridgeProfileEngine` e2e suite were removed from `civilist-kmp`. The canonical bridge and
-> `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` harness run in `giza-kmp`. In
-> `civilist-kmp`, `:composeApp` retains `MarmotDeviceGroupLiveJvmTest` (live wok relay), mobile
-> device tests, the desktop UI driver (`:composeApp:runUiDriver`), and `docs/scripts/macos-desktop-smoke.sh`.
+> `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` harness run in `giza-kmp`, and so does
+> `MarmotDeviceGroupLiveJvmTest` (live wok relay), which moved with the library (giza-library
+> Phase 7). In `civilist-kmp`, `:composeApp` retains mobile device tests, the desktop UI driver
+> (`:composeApp:runUiDriver`), and `docs/scripts/macos-desktop-smoke.sh`.
 
 In `giza-kmp`, `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` drives several **real**
 `BridgeProfileEngine` instances against one relay, with durable state on disk. It is the
@@ -269,15 +270,15 @@ file-backed desktop keystore, AWT window/tray behavior, or jlinked DMG runtime. 
 automated lane supports macOS arm64 and runs from a configured checkout with JDK 21, CMake,
 and the Android SDK paths described in the README.
 
-Set `CIVILIST_E2E_WOK_BIN` to a checksum-verified wok 0.7.x macOS arm64 binary, then run:
+Run:
 
 ```bash
-CIVILIST_E2E_WOK_BIN=/path/to/wok bash docs/scripts/macos-desktop-smoke.sh
+bash docs/scripts/macos-desktop-smoke.sh
 ```
 
-The script runs the full JVM suite (`:composeApp:jvmTest`, including `MarmotDeviceGroupLiveJvmTest`
-against disposable local wok) and `createDistributable`/`packageDmg`, checks the JUnit totals, and
-prints the DMG SHA-256.
+The script runs civil.ist's JVM suite (`:composeApp:jvmTest`) and `createDistributable`/`packageDmg`,
+checks the JUnit totals, and prints the DMG SHA-256. The live-relay scenario against disposable
+wok is giza-kmp's, in its own `docs/scripts/macos-desktop-smoke.sh`.
 
 For an interactive packaged-app smoke, install and open the DMG app in the desktop session.
 Launching the executable directly over plain SSH is headless. To supply the dogfood relay, run
@@ -285,7 +286,7 @@ this inside the desktop `build` tmux session rather than through Finder:
 
 ```bash
 CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
-  "$HOME/Applications/Giza.app/Contents/MacOS/Giza"
+  "$HOME/Applications/Civilist.app/Contents/MacOS/Civilist"
 ```
 
 Use only a test-only desktop profile for this lane. Intel macOS, universal app packaging,

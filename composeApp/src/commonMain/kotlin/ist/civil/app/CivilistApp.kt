@@ -9,6 +9,7 @@ import androidx.navigation.toRoute
 import fr.acinq.phoenix.PhoenixGlobal
 import ist.civil.app.resources.Res
 import ist.civil.app.resources.assets
+import ist.civil.app.resources.civilist_logo
 import ist.civil.app.theme.CivilistColorSchemes
 import ist.civil.compose.assets.AssetAttestor
 import ist.civil.compose.database.CivilistProductDatabase
@@ -41,7 +42,9 @@ import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.IdentityKind
 import mobi.giza.compose.ui.extension.GizaUiExtensions
 import mobi.giza.compose.ui.extension.HostProfileAction
+import mobi.giza.compose.ui.extension.HostQrLogo
 import mobi.giza.compose.ui.platform.ComposePresentationServices
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -61,6 +64,7 @@ class CivilistApp private constructor(
         colorSchemes = CivilistColorSchemes,
         destinations = { navController -> assetDestinations(navController, runtime, assets) },
         profileActions = CivilistProfileActions,
+        qrLogo = CivilistQrLogo,
     )
 
     @OptIn(ExperimentalAtomicApi::class)
@@ -95,6 +99,12 @@ class CivilistApp private constructor(
         }
     }
 }
+
+/**
+ * civil.ist's braces in the middle of its QR codes, as before the adoption (the file was the standalone
+ * app's `compose-multiplatform.xml`), on the brand pair's colour.
+ */
+val CivilistQrLogo: HostQrLogo = HostQrLogo(painter = { painterResource(Res.drawable.civilist_logo) })
 
 /**
  * The register of assets on the signed-in profile's screen. `requiresSigning`: the library shows it
