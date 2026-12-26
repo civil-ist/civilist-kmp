@@ -10,7 +10,7 @@ import mobi.giza.compose.extension.HostKind
  * broadcast*.
  *
  * civil.ist declares them to the library as [HOST_KINDS], `localOnly`, and the library's send paths
- * refuse them (giza-kmp's `mobi.giza.compose.extension.LocalOnlyKinds`): where an EVENT frame is
+ * refuse them (giza-kmp's `HostExtensions.current.refuseLocalOnly`): where an EVENT frame is
  * built, where the relay pool publishes a row, where a gift wrap's or a Marmot message's payload is
  * made, and where a group signing proposal is opened. [refuse] is the same check for civil.ist's own
  * code, which keeps working whether or not the library's extensions are installed.

@@ -91,8 +91,8 @@ covers a way the others could be got wrong later:
    a `NostrEvent` row, and so does every pump that feeds it. An attestation can only reach a
    relay if somebody writes code that turns one into the other.
 2. **Every send path refuses the kind.** `LocalOnlyKinds` holds 30450, and civil.ist hands it to the
-   library as `HostKind(30450, localOnly = true)`; the library's own `LocalOnlyKinds.refuse` is what
-   its send paths call. The EVENT frame builder
+   library as `HostKind(30450, localOnly = true)`; the library's send paths call
+   `HostExtensions.current.refuseLocalOnly`. The EVENT frame builder
    (`buildNostrEVENTMessage`, which every frame to a relay passes), `RelayPool.publishEvent`,
    both `MarmotDirectMessage.wrap`, the NIP-17 sealer in `DatabaseChatRepository`, the Marmot
    sender in `MarmotOutboundDao` and the group signing proposal in `FrostSigningManager` each

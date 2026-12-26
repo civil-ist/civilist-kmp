@@ -61,7 +61,7 @@ class ForgetRegisterJvmTest {
             database = auxDb,
             scope = CoroutineScope(Dispatchers.Default),
             activeIdentity = MutableStateFlow(null),
-            hostData = ist.civil.app.ProductHostData { productDb },
+            lifecycleHooks = ist.civil.app.ProductLifecycleHooks { productDb },
         ).forgetLocalAccount(first.nostrPublicKey)
 
         active.value = first

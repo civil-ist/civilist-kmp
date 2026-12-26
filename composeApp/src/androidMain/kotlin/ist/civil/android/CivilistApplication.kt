@@ -5,6 +5,7 @@ import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
 import ist.civil.app.CivilistApp
+import ist.civil.app.CivilistHost
 import mobi.giza.android.background.BackgroundSyncWorker
 import mobi.giza.compose.AppLifecycle
 import mobi.giza.compose.GizaGlobal
@@ -44,7 +45,11 @@ class CivilistApplication: Application() {
 
         phoenixGlobal = PhoenixGlobal(PlatformContext(applicationContext))
 
-        civilist = CivilistApp.getOrCreate(gizaPlatformContext) { phoenixGlobal }
+        civilist = CivilistApp.getOrCreate(
+            platformContext = gizaPlatformContext,
+            // The build's own extra DM relays (-Pcivilist.dmRelays or CIVILIST_DM_RELAYS at build time).
+            host = CivilistHost.copy(dmRelayOverrides = BuildConfig.CIVILIST_DM_RELAYS),
+        ) { phoenixGlobal }
         runtime = civilist.runtime
 
         // Every launch, so a schedule lost to a cleared app or a reinstall comes back. KEEP leaves

@@ -24,4 +24,7 @@ val CivilistHost = GizaHost(
     remoteSignerClientName = "civil.ist",
     remoteSignerClientUrl = "https://civil.ist",
     desktopDataDirName = "civilist",
+    // docs/civilist-fork.md, Phase 6: extra DM relays from the environment or the Info.plist key
+    // CIVILIST_DM_RELAYS. Android passes its build-time value as dmRelayOverrides.
+    dmRelayEnvVar = "CIVILIST_DM_RELAYS",
 )

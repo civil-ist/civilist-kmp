@@ -106,7 +106,7 @@ The Material Design, wallet and Marmot audits belong to the library and run in g
 - [composeApp](./composeApp/src) is the app: `CivilistHost` (its name, client tags, NIP-46
   metadata and desktop data directory), `CivilistApp` (the runtime with civil.ist's extensions),
   `CivilistColorSchemes` (the six blue schemes), the register of assets with its own database
-  ([docs/asset-management.md](docs/asset-management.md)), the identicon avatars, the Android
+  ([docs/asset-management.md](docs/asset-management.md)), the Android
   `Application` and activity, the desktop `Main.kt` and iOS's `MainViewController.kt`, and the
   icons and release configuration.
 - [giza-kmp](https://github.com/civil-ist/giza-kmp) is a submodule, pinned to a commit of its

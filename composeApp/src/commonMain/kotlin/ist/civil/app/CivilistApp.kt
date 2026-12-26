@@ -27,21 +27,20 @@ import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
 import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
 import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
-import ist.civil.compose.ui.composable.widgets.profile.rememberIdenticonPainter
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.StateFlow
 import mobi.giza.compose.GizaGlobal
+import mobi.giza.compose.GizaHost
 import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.PlatformContext
 import mobi.giza.compose.extension.GizaExtensions
-import mobi.giza.compose.extension.HostData
+import mobi.giza.compose.extension.HostLifecycleHooks
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.ui.extension.AvatarPlaceholder
 import mobi.giza.compose.ui.extension.GizaUiExtensions
-import mobi.giza.compose.ui.extension.HostProfileItem
+import mobi.giza.compose.ui.extension.HostProfileAction
 import mobi.giza.compose.ui.platform.ComposePresentationServices
 import org.jetbrains.compose.resources.stringResource
 
@@ -61,8 +60,7 @@ class CivilistApp private constructor(
     val ui: GizaUiExtensions = GizaUiExtensions(
         colorSchemes = CivilistColorSchemes,
         destinations = { navController -> assetDestinations(navController, runtime, assets) },
-        profileItems = CivilistProfileItems,
-        avatarPlaceholder = CivilistAvatarPlaceholder,
+        profileActions = CivilistProfileActions,
     )
 
     @OptIn(ExperimentalAtomicApi::class)
@@ -73,7 +71,12 @@ class CivilistApp private constructor(
          * The process's civil.ist. [phoenixGlobal] is built by the launcher, whose platform knows how,
          * until giza-library Phase 1 takes it away.
          */
-        fun getOrCreate(platformContext: PlatformContext, phoenixGlobal: () -> PhoenixGlobal): CivilistApp {
+        fun getOrCreate(
+            platformContext: PlatformContext,
+            /** [CivilistHost], or a copy carrying the platform's build-time DM relays. */
+            host: GizaHost = CivilistHost,
+            phoenixGlobal: () -> PhoenixGlobal,
+        ): CivilistApp {
             instance.load()?.let { return it }
             val gizaGlobal = GizaGlobal(platformContext = platformContext)
             lateinit var runtime: GizaRuntime
@@ -82,7 +85,7 @@ class CivilistApp private constructor(
                 GizaRuntime(
                     gizaGlobal = gizaGlobal,
                     phoenixGlobal = phoenixGlobal(),
-                    host = CivilistHost,
+                    host = host,
                     presentation = ComposePresentationServices,
                     extensions = assets.extensions,
                 )
@@ -94,30 +97,28 @@ class CivilistApp private constructor(
 }
 
 /**
- * The register of assets on the signed-in profile's screen. The library shows it only where the
- * profile can sign on this device (docs/asset-management.md, D4), as it does its own signing rows.
+ * The register of assets on the signed-in profile's screen. `requiresSigning`: the library shows it
+ * only where the profile can sign on this device (docs/asset-management.md, D4).
  */
-val CivilistProfileItems: List<HostProfileItem> = listOf(
-    HostProfileItem(
+val CivilistProfileActions: List<HostProfileAction> = listOf(
+    HostProfileAction(
         key = "assets",
         icon = Icons.Default.Inventory2,
         label = { stringResource(Res.string.assets) },
+        requiresSigning = true,
         route = { activeUserPublicKey -> AssetsRoute(activeUserPublicKey = activeUserPublicKey) },
     ),
 )
-
-/** A deterministic Jdenticon for a profile without a picture. */
-val CivilistAvatarPlaceholder = AvatarPlaceholder { publicKey -> rememberIdenticonPainter(seed = publicKey) }
 
 /**
  * The register goes with a forgotten profile and a wiped device (docs/asset-management.md, Phase 7):
  * owed durably before the library deletes anything, erased after.
  */
-class ProductHostData(private val productDatabase: () -> CivilistProductDatabase) : HostData {
-    override suspend fun prepareForget(publicKey: HexKey) = productDatabase().prepareForgetOwner(publicKey)
-    override suspend fun forget(publicKey: HexKey) = productDatabase().forgetOwner(publicKey)
-    override suspend fun prepareWipe() = productDatabase().prepareWipeData()
-    override suspend fun wipe() = productDatabase().wipeData()
+class ProductLifecycleHooks(private val productDatabase: () -> CivilistProductDatabase) : HostLifecycleHooks {
+    override suspend fun prepareForgetOwner(publicKey: HexKey) = productDatabase().prepareForgetOwner(publicKey)
+    override suspend fun forgetOwner(publicKey: HexKey) = productDatabase().forgetOwner(publicKey)
+    override suspend fun prepareWipeData() = productDatabase().prepareWipeData()
+    override suspend fun wipeData() = productDatabase().wipeData()
 }
 
 /**
@@ -135,7 +136,7 @@ class CivilistAssets(
 
     val extensions: GizaExtensions = GizaExtensions(
         kinds = LocalOnlyKinds.HOST_KINDS,
-        data = ProductHostData { productDatabase },
+        lifecycle = ProductLifecycleHooks { productDatabase },
     )
 
     val assetRepository: DatabaseAssetRepository by lazy {

@@ -11,11 +11,10 @@ app around them: who it is, what colour it is, how each platform starts it, and 
 
 - `ist/civil/app/CivilistHost.kt` -- the `GizaHost`;
 - `ist/civil/app/CivilistApp.kt` -- the process's runtime, built with civil.ist's extensions, and
-  what civil.ist hands the screens: its colours, the register's routes and profile row, and the
-  identicon placeholder;
+  what civil.ist hands the screens: its colours, the register's routes and profile row;
 - `ist/civil/app/theme/` -- the six blue schemes and the brand pair, as `GizaColorSchemes`;
 - `ist/civil/compose/` -- civil.ist's own feature, the register of assets: `CivilistProductDatabase`,
-  its key store, repository, attestor, screens and view models, and the identicon;
+  its key store, repository, attestor, screens and view models;
 - the launchers: `CivilistApplication` and `MainActivity`, the desktop `Main.kt`, iOS's
   `MainViewController.kt`;
 - the manifest's application and activity, the icons, `app_name`, the desktop packaging and the
@@ -31,8 +30,8 @@ A library change that would break civil.ist fails giza-kmp's canary job, which b
 repository against each giza-kmp PR, before civil.ist ever bumps.
 
 Code of civil.ist's own reaches the library only through its seams: `GizaExtensions` (kinds,
-`HostData`), `GizaUiExtensions` (colours, destinations, profile rows, avatar placeholder) and
-`HostDatabaseKeyFiles`. Where a feature needs a seam that does not exist, add it to giza-kmp; do
+`HostLifecycleHooks`), `GizaUiExtensions` (colours, destinations, profile actions), `GizaHost` (name,
+tags, DM relays) and `HostDatabaseKeyFiles`. Where a feature needs a seam that does not exist, add it to giza-kmp; do
 not reach into the library's internals.
 
 ## Who civil.ist is does not move
@@ -78,8 +77,8 @@ LocalOnlyKinds.refuse(kind, "a gift wrap")             // yes, in a send path of
 const val ASSET_KIND = 30450                            // no -- say LocalOnlyKinds.ASSET_ATTESTATION
 ```
 
-The register goes with a forgotten profile and a wiped device through `ProductHostData`, the
-`HostData` civil.ist gives the library. `./gradlew check` runs `docs/scripts/asset-audit.sh --check`,
+The register goes with a forgotten profile and a wiped device through `ProductLifecycleHooks`, the
+`HostLifecycleHooks` civil.ist gives the library. `./gradlew check` runs `docs/scripts/asset-audit.sh --check`,
 which fails on a network import under `assets/`, `AssetAttestation` named outside the register's own
 files, and the number spelled anywhere but `LocalOnlyKinds`; `AssetAttestationStaysHomeJvmTest`
 offers a real attestation to the library's send paths.
@@ -99,11 +98,11 @@ Window(title = CivilistHost.appName)                   // yes
 Text("Open Giza")                                      // no
 ```
 
-Where a Giza spelling is protocol -- a key the library reads, say -- mark it:
+Where a Giza spelling is protocol -- a tag Giza peers read, say -- mark it:
 
-```xml
-<!-- brand-exempt: the key giza-core's Platform.env reads -->
-<key>GIZA_DM_RELAYS</key>
+```kotlin
+// brand-exempt: tag name Giza peers and the agent bridge read (docs/civilist-fork.md)
+const val TAG_APPROVAL = "giza-approval"
 ```
 
 `./gradlew check` runs `docs/scripts/brand-audit.sh --check`: Bennu anywhere in civil.ist's code

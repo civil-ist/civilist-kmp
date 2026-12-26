@@ -211,6 +211,20 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Extra DM relays baked into a build (docs/civilist-fork.md, Phase 6), handed to the
+        // library as CivilistHost's dmRelayOverrides by CivilistApplication.
+        val dmRelays = providers.gradleProperty("civilist.dmRelays")
+            .orElse(providers.environmentVariable("CIVILIST_DM_RELAYS"))
+            .orElse("")
+            .get()
+            .trim()
+        val escapedDmRelays = dmRelays
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "")
+            .replace("\n", "")
+        buildConfigField("String", "CIVILIST_DM_RELAYS", "\"$escapedDmRelays\"")
+
     }
     // The upload key, from outside the repository: gradle properties (~/.gradle/gradle.properties,
     // or -P on the command line) or the environment, under the names below. Without them a

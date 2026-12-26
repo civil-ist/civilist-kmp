@@ -443,7 +443,8 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    `civilist-rename.sh`, `giza-rename.sh`, the M3 audit and its tools, `wallet-audit.sh`,
    `marmot-kmp-imports.sh`, `magpie-lock-audit.sh`, `recovery-code-keys.py`; giza-kmp holds each.
 3. **What stayed.** civil.ist's own feature, the register of assets (`docs/asset-management.md`),
-   and the identicon avatars, as host code -- below. The launchers, rebuilt on giza-kmp's own: `CivilistApplication`, `MainActivity`,
+   as host code -- below. The identicon avatars became the library's: giza-ui draws them for every
+   host since #171, from the same generator byte for byte. The launchers, rebuilt on giza-kmp's own: `CivilistApplication`, `MainActivity`,
    the desktop `Main.kt`, iOS's `MainViewController.kt`; the manifest's application and activity
    (the engine's permissions, receiver and service merge in from giza-core's), the icons,
    `app_name`, backups off; the desktop icons and installers; the release configuration.
@@ -454,20 +455,21 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    `PlatformContext` carries `ic_launcher_monochrome`.
 5. **The register of assets, as host code.** Its files keep their `ist.civil.compose.*` packages and
    `CivilistProductDatabase` (`civilist-product.db`, its own DEK) is unchanged. It reaches the library
-   through four seams added to giza-kmp for it (branch `lib/host-local-data`):
+   through giza-kmp's host seams, most from #171 (`e438efd5`):
    - `HostKind(localOnly = true)`: civil.ist declares kind 30450, and the library's own send paths --
-     the EVENT frame builder, the relay pool, both gift-wrap senders, the Marmot senders, a group
-     signing proposal -- refuse it. Before, those refusals were patched into civil.ist's copy.
-   - `GizaExtensions(data = HostData)`: the register is told, durably and in order, when a profile is
-     forgotten or the device wiped (`ProductHostData`).
+     the EVENT frame builder, the relay pool, both gift-wrap senders, the NIP-17 and Marmot senders,
+     a group signing proposal -- refuse it (`HostExtensions.current.refuseLocalOnly`). Before, those
+     refusals were patched into civil.ist's copy.
+   - `GizaExtensions(lifecycle = HostLifecycleHooks)`: the register is told, durably and in order,
+     when a profile is forgotten or the device wiped (`ProductLifecycleHooks`).
+   - `GizaUiExtensions(profileActions)`: the register's row on the profile screen, `requiresSigning`
+     so only where the profile can sign; its routes go in through `destinations`.
    - `HostDatabaseKeyFiles`: the at-rest key-file primitives `aux.db`'s key uses, public, so the
-     product DEK keeps exactly that protection without a copy of the code.
-   - `GizaUiExtensions(profileItems, avatarPlaceholder)`: the register's row on the profile screen
-     (only where the profile can sign), its routes through `destinations`, and the Jdenticon
-     placeholder, reached through `LocalGizaUiExtensions`.
+     product DEK keeps exactly that protection without a copy of the code. #171 lacks it; it is on
+     giza-kmp branch `lib/host-database-key-files` (`2fd65f34`, cut from `e438efd5`).
    Its strings are civil.ist's own catalogue (`ist.civil.app.resources`), and `asset-audit.sh` is back,
    widened to the library's network packages.
-   **The submodule pins that branch's commit until it merges into `giza`;** then it moves to `giza`'s
+   **The submodule pins `2fd65f34` until that branch merges into `giza`;** then it moves to `giza`'s
    tip, as any bump does, before this lands on `civilist`.
 6. **Colours.** Phase 5's six schemes, unchanged, as `CivilistColorSchemes`, passed to `GizaApp`
    through `GizaUiExtensions` and to the desktop passphrase gate's `GizaTheme`.
@@ -475,9 +477,10 @@ giza-kmp's `docs/giza-library.md`, Phase 7, by the submodule route of its
    exported schema, opens it through the library's `getRoomDatabase` and checks it reaches the
    library's current schema with its rows; a second test pins civil.ist's 65 and 72 to the
    library's identity hashes.
-8. **iOS.** The Swift side builds the runtime at launch (`civilistRuntime()`), as Giza's does, and
-   `Info.plist` gives `CIVILIST_DM_RELAYS` to the key the library reads, `GIZA_DM_RELAYS`. Android's
-   and the JVM's DM-relay override is now giza-core's `-Pgiza.dmRelays` / `GIZA_DM_RELAYS`.
+8. **iOS.** The Swift side builds the runtime at launch (`civilistRuntime()`), as Giza's does.
+9. **DM relays.** `CivilistHost.dmRelayEnvVar = "CIVILIST_DM_RELAYS"` (#171) keeps Phase 6's override:
+   the environment on the desktop, the `Info.plist` key on iOS, and on Android the build's
+   `-Pcivilist.dmRelays` / `CIVILIST_DM_RELAYS`, passed as `dmRelayOverrides` from `BuildConfig`.
 
 **What moved on disk.** Phase 4 step 6 renamed internal names that the library spells Giza's way.
 On an install over civil.ist 0.1.x: the stay-connected switch (`civilist_background` preferences)

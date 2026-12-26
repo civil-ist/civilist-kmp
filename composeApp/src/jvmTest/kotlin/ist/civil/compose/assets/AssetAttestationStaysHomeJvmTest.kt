@@ -141,8 +141,8 @@ class AssetAttestationStaysHomeJvmTest {
         val root = listOf("../giza-kmp", "giza-kmp").map { File(it, "giza-core/src/commonMain/kotlin/mobi/giza/compose") }
             .first { it.isDirectory }
         for ((path, expected) in listOf(
-            "database/repository/DatabaseChatRepository.kt" to """LocalOnlyKinds.refuse(current.kind, "a gift wrap")""",
-            "database/dao/MarmotOutboundDao.kt" to """LocalOnlyKinds.refuse(marmotInnerEvent.kind, "a Marmot message")""",
+            "database/repository/DatabaseChatRepository.kt" to """refuseLocalOnly(current.kind, "a gift wrap")""",
+            "database/dao/MarmotOutboundDao.kt" to """refuseLocalOnly(marmotInnerEvent.kind, "a Marmot message")""",
         )) {
             val count = Regex(Regex.escape(expected)).findAll(root.resolve(path).readText()).count()
             assertTrue(count >= 1, "$path no longer refuses a local-only kind")
