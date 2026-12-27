@@ -62,7 +62,7 @@ class MainActivityManifestAndroidTest {
         )
         assertTrue(
             exposesTestTagsAsResourceId(true),
-            "Debug builds should retain testTagsAsResourceId for giza-ui automation",
+            "Debug builds should retain testTagsAsResourceId for UI automation",
         )
     }
 }

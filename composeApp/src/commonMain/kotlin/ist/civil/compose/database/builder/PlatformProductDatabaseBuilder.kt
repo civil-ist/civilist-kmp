@@ -3,11 +3,12 @@ package ist.civil.compose.database.builder
 import androidx.room3.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import ist.civil.compose.PlatformContext
+import mobi.giza.compose.PlatformContext
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.crypto.ProductDatabaseSecretCipherHolder
-import ist.civil.compose.extensions.QuartzLogRedaction
-import ist.civil.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.extensions.QuartzLogRedaction
+import mobi.giza.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.database.builder.SecureDeleteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import okio.Path
@@ -67,4 +68,4 @@ fun getProductRoomDatabase(
 internal fun getProductRoomDatabase(
     builder: RoomDatabase.Builder<CivilistProductDatabase>,
 ): CivilistProductDatabase =
-    getProductRoomDatabase(builder, DatabaseSecretKeySource.EphemeralForTest)
+    getProductRoomDatabase(builder, DatabaseSecretKeySource.EphemeralForInMemory)

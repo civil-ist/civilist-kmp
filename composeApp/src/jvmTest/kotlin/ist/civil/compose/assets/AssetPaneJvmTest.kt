@@ -13,12 +13,12 @@ import androidx.room3.Room
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.identity.Identity
+import mobi.giza.compose.identity.Identity
 import ist.civil.compose.ui.composable.AssetsScreen
 import ist.civil.compose.ui.composable.navigation.routes.AssetRoute
-import ist.civil.compose.ui.composable.navigation.routes.Route
-import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
-import ist.civil.compose.ui.theme.CivilistTheme
+import mobi.giza.compose.ui.composable.navigation.routes.Route
+import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
+import mobi.giza.compose.ui.theme.GizaTheme
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,7 +62,7 @@ class AssetPaneJvmTest {
 
     @Composable
     private fun Register() {
-        CivilistTheme {
+        GizaTheme {
             ProvideSnackbarHost {
                 AssetsScreen(
                     activeUserPublicKey = me.nostrPublicKey,

@@ -9,7 +9,7 @@ import androidx.room3.immediateTransaction
 import androidx.room3.useReaderConnection
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import ist.civil.compose.database.converters.CivilistConverters
+import mobi.giza.compose.database.converters.GizaConverters
 import ist.civil.compose.database.crypto.EncryptedAssetDao
 import ist.civil.compose.database.crypto.ProductDatabaseSecretCipherHolder
 import ist.civil.compose.database.dao.AssetDao
@@ -19,7 +19,7 @@ import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
 import ist.civil.compose.database.model.ProductMaintenanceState
-import ist.civil.compose.security.DatabaseSecretKeyException
+import mobi.giza.compose.security.DatabaseSecretKeyException
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -53,7 +53,7 @@ internal class ActiveProductWriteFence(
 /**
  * Room database dedicated to civil.ist-only product features (starting with the Asset Register).
  *
- * Kept separate from [CivilistDatabase] so upstream protocol schema versions stay 1:1 and never
+ * Kept separate from [GizaDatabase] so upstream protocol schema versions stay 1:1 and never
  * collide with civil.ist product tables across syncs.
  */
 @Database(
@@ -68,7 +68,7 @@ internal class ActiveProductWriteFence(
     version = 1,
 )
 @ConstructedBy(CivilistProductDatabaseConstructor::class)
-@ColumnTypeConverters(CivilistConverters::class)
+@ColumnTypeConverters(GizaConverters::class)
 abstract class CivilistProductDatabase : RoomDatabase() {
     internal lateinit var secretCipherHolder: ProductDatabaseSecretCipherHolder
         private set

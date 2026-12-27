@@ -2,9 +2,9 @@ package ist.civil.compose.database.builder
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
-import ist.civil.compose.PlatformContext
+import mobi.giza.compose.PlatformContext
 import ist.civil.compose.database.CivilistProductDatabase
-import ist.civil.compose.security.IosStorageHardening
+import mobi.giza.compose.security.IosStorageHardening
 import kotlinx.cinterop.ExperimentalForeignApi
 import okio.Path.Companion.toPath
 import platform.Foundation.NSDocumentDirectory

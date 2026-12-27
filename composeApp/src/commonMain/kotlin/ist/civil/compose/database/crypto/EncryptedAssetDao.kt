@@ -8,7 +8,7 @@ import ist.civil.compose.database.model.AssetAttestation
 import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
-import ist.civil.compose.security.DatabaseSecretCipher
+import mobi.giza.compose.security.DatabaseSecretCipher
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map

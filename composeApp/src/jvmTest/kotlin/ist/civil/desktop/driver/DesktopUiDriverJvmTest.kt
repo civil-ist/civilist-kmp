@@ -31,9 +31,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import ist.civil.compose.security.DesktopProfileLock
-import ist.civil.compose.security.DesktopStoragePermissions
-import ist.civil.compose.ui.theme.CivilistTheme
+import mobi.giza.compose.security.DesktopProfileLock
+import mobi.giza.compose.security.DesktopStoragePermissions
+import mobi.giza.compose.ui.theme.GizaTheme
 import ist.civil.desktop.PassphraseGate
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -107,7 +107,7 @@ class DesktopUiDriverJvmTest {
     @Test
     fun `socket permissions are 0600 and ping returns headless info`() {
         withDriver(content = {
-            CivilistTheme {
+            GizaTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Text("Hello Giza", modifier = Modifier.testTag("greeting"))
                 }
@@ -136,7 +136,7 @@ class DesktopUiDriverJvmTest {
         var xyTaps = 0
 
         withDriver(content = {
-            CivilistTheme {
+            GizaTheme {
                 var valueText by remember { mutableStateOf("old") }
                 var secretText by remember { mutableStateOf("") }
                 val tf2State = remember { TextFieldState("init") }
@@ -245,7 +245,7 @@ class DesktopUiDriverJvmTest {
     fun `wait handles delayed appearance, absence, timeout, and screenshot produces valid PNG`() {
         val showDelayed = mutableStateOf(false)
         withDriver(content = {
-            CivilistTheme {
+            GizaTheme {
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (showDelayed.value) {
                         Text("Arrived!", modifier = Modifier.testTag("delayed"))
@@ -293,7 +293,7 @@ class DesktopUiDriverJvmTest {
                 isUnlocked = { unlocked.get() },
                 content = {
                     var isUnlocked by remember { mutableStateOf(false) }
-                    CivilistTheme {
+                    GizaTheme {
                         if (isUnlocked) {
                             Text("Unlocked Root", modifier = Modifier.testTag("unlocked-root"))
                         } else {

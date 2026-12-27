@@ -11,7 +11,7 @@ import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
-import ist.civil.compose.identity.Identity
+import mobi.giza.compose.identity.Identity
 import ist.civil.compose.repository.AssetRegister
 import ist.civil.compose.repository.AssetRepository
 import ist.civil.compose.repository.LabelEntry

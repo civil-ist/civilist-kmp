@@ -2,9 +2,9 @@ package ist.civil.compose.database.builder
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
-import ist.civil.compose.PlatformContext
+import mobi.giza.compose.PlatformContext
 import ist.civil.compose.database.CivilistProductDatabase
-import ist.civil.compose.security.DesktopStoragePermissions
+import mobi.giza.compose.security.DesktopStoragePermissions
 import java.io.File
 import okio.Path.Companion.toPath
 

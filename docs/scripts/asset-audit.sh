@@ -8,14 +8,19 @@
 # A person's register of what they own is signed with their key and never sent. Four things
 # keep it home, and this is the one that fails the build. Three rules:
 #
-#  1. nothing under assets/ imports from network/, hermes/ or bunker/. The code that signs an
-#     asset has no way to send one, and should not grow one;
+#  1. nothing under assets/ imports from network/, hermes/ or bunker/ -- civil.ist's or the
+#     library's (mobi.giza.compose.*). The code that signs an asset has no way to send one, and
+#     should not grow one;
 #  2. AssetAttestation is named only where the register is kept and shown: assets/, database/,
 #     the register's repository, and the Asset* screens, view models and states. Anywhere else
 #     is a path towards somewhere it should not go;
 #  3. the kind's number, 30450, is spelled in code only in nostr/LocalOnlyKinds.kt. Everything
 #     else says LocalOnlyKinds.ASSET_ATTESTATION, so every use can be found by name. A comment
 #     may mention it.
+#
+# The fourth thing is the library's: civil.ist declares the kind local-only to giza-kmp
+# (LocalOnlyKinds.HOST_KINDS), and the engine's send paths refuse it. AssetAttestationStaysHomeJvmTest
+# checks those.
 #
 # Needs only bash and git, like the other audits. Untracked files are searched too, so a file
 # not yet added is not a file not yet checked. Fails closed on git/grep/missing-tree errors.
@@ -46,7 +51,7 @@ run_git_grep() {
     printf '%s' "$out"
 }
 
-imports=$(run_git_grep --untracked -nE '^import ist\.civil\.compose\.(network|hermes|bunker)\.' -- "$K/assets") || exit $?
+imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "$K/assets") || exit $?
 
 named=$(run_git_grep --untracked -nwE 'AssetAttestation' -- "${MAIN[@]}" \
     ":!$K/assets/*" \

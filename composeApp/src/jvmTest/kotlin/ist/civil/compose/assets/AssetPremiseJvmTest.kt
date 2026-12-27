@@ -10,8 +10,8 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
 import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import fr.acinq.bitcoin.Crypto
-import ist.civil.compose.nostr.RetiredKinds
-import ist.civil.compose.nostr.confederation.ConfederationKinds
+import mobi.giza.compose.nostr.RetiredKinds
+import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals

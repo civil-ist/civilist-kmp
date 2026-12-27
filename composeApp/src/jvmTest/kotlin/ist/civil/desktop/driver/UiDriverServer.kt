@@ -1,7 +1,7 @@
 package ist.civil.desktop.driver
 
 import kotlinx.serialization.json.Json
-import ist.civil.compose.security.DesktopStoragePermissions
+import mobi.giza.compose.security.DesktopStoragePermissions
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.Closeable

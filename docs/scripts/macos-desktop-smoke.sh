@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run the macOS arm64 JVM, live-relay, native-JNI, and DMG validation lane.
+# Run civil.ist's macOS arm64 JVM, native-JNI and DMG validation lane. The live-relay scenarios
+# moved to giza-kmp with the code they cover; its own docs/scripts/macos-desktop-smoke.sh runs them.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -10,12 +11,6 @@ cd "$root"
 for tool in java cmake python3; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
-[[ -n "${CIVILIST_E2E_WOK_BIN:-}" && -x "$CIVILIST_E2E_WOK_BIN" ]] || {
-    echo "Set CIVILIST_E2E_WOK_BIN to an executable wok 0.7.x macOS arm64 binary." >&2
-    exit 2
-}
-# Live scenarios must use disposable wok, never an inherited external relay.
-unset CIVILIST_E2E_RELAY
 
 ./gradlew :composeApp:cleanJvmTest :composeApp:jvmTest --console=plain
 ./gradlew :composeApp:createDistributable :composeApp:packageDmg --console=plain
@@ -40,11 +35,7 @@ jvm = totals("composeApp/build/test-results/jvmTest/TEST-*.xml")
 assert jvm["tests"] > 0 and jvm["skipped"] == 0, jvm
 assert jvm["failures"] == 0 and jvm["errors"] == 0, jvm
 
-live = totals("composeApp/build/test-results/jvmTest/TEST-ist.civil.compose.managers.MarmotDeviceGroupLiveJvmTest.xml")
-assert live == {"tests": 1, "skipped": 0, "failures": 0, "errors": 0}, live
-
 print(f"macOS JVM: {jvm}")
-print(f"macOS live relay: {live}")
 PY
 
 shopt -s nullglob

@@ -51,22 +51,15 @@ magpie {
     group("com.vitorpamplona.schnorr256k1")
 }
 
-include(":civilist-marmot-core")
 include(":composeApp")
 
-// Composite build: substitute the external module coordinate with the submodule's :library project.
-includeBuild("lightning-kmp-app") {
+// The library (giza-kmp's docs/library/adopting.md, the submodule route): civil.ist's engine and screens
+// are giza-kmp's, pinned in the `giza-kmp` submodule. Its own composites -- lightning-kmp-app, until
+// giza-library Phase 1, and libtorrent-kmp -- come along with it. The Magpie block above is giza-kmp's,
+// unchanged, and gradle/magpie.lock is copied from the submodule whenever it moves.
+includeBuild("giza-kmp") {
     dependencySubstitution {
-        // the submodule's project stays named :library (compose-resources derives the Res package
-        // from it); only the coordinate consumers declare is renamed.
-        substitute(module("fr.acinq.phoenix:lightning-kmp-app")).using(project(":library"))
-    }
-}
-
-// Composite build: libtorrent, for files in chat over WebTorrent (docs/p2p-media-webtorrent.md, D14).
-// Its native build -- OpenSSL, Boost's headers and libtorrent, from source -- runs inside this one.
-includeBuild("libtorrent-kmp") {
-    dependencySubstitution {
-        substitute(module("ac.cinema.libtorrent:libtorrent-kmp")).using(project(":library"))
+        substitute(module("mobi.giza:giza-core")).using(project(":giza-core"))
+        substitute(module("mobi.giza:giza-ui")).using(project(":giza-ui"))
     }
 }

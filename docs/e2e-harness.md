@@ -2,9 +2,10 @@
 
 > **Repository ownership note:** The duplicated `:civilist-agent-bridge` Gradle module and its
 > `BridgeProfileEngine` e2e suite were removed from `civilist-kmp`. The canonical bridge and
-> `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` harness run in `giza-kmp`. In
-> `civilist-kmp`, `:composeApp` retains `MarmotDeviceGroupLiveJvmTest` (live wok relay), mobile
-> device tests, the desktop UI driver (`:composeApp:runUiDriver`), and `docs/scripts/macos-desktop-smoke.sh`.
+> `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` harness run in `giza-kmp`, and so does
+> `MarmotDeviceGroupLiveJvmTest` (live wok relay), which moved with the library (giza-library
+> Phase 7). In `civilist-kmp`, `:composeApp` retains mobile device tests, the desktop UI driver
+> (`:composeApp:runUiDriver`), and `docs/scripts/macos-desktop-smoke.sh`.
 
 In `giza-kmp`, `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` drives several **real**
 `BridgeProfileEngine` instances against one relay, with durable state on disk. It is the
@@ -130,16 +131,15 @@ do **not** currently replay the headless scenario vocabulary on a phone.
 ### Current mobile coverage
 
 - `AndroidMlsDeviceRoundTripTest` and `IosMlsDeviceRoundTripTest` drive the real MLS runtime on
-  Android and iOS. Each test creates two identities and two MLS groups in one process, then
-  encrypts and decrypts directly between them. The relay URL in the group profile is metadata;
-  these tests perform no publish, subscription, WebSocket, durable-restart, or relay-catch-up
-  operation and do not use `TestIdentityPool`.
+  Android and iOS. They moved to giza-kmp's `giza-core` with the engine (giza-library Phase 7) and
+  run there; each creates two identities and two MLS groups in one process, then encrypts and
+  decrypts directly between them, with no relay traffic.
 - `AndroidAppUiSmokeTest` launches the real `MainActivity` and checks that its Compose root
   exists. `iosAppUITests` launches the app-hosted iOS app and checks foreground state plus the
   presence of UI elements. Both are launch smokes, not assertions about a particular screen or
   user journey.
-- `AndroidDeviceSecurityValidationTest` separately covers Android Keystore, database, and
-  network-security behavior. It is not part of the two-class e2e smoke command below.
+- `AndroidDeviceSecurityValidationTest`, which covers Android Keystore, database, and
+  network-security behavior, is giza-kmp's `giza-core`'s too.
 
 The facades exist only in test source sets. UI automation uses Compose UI test and XCUITest;
 there is no exported, intent-, socket-, or deep-link-based debug control channel in the shipped
@@ -158,21 +158,22 @@ headless mode (`--headless` uses `ImageComposeScene`, needing no display server)
 ```bash
 # Windowed (visible on screen)
 ANDROID_HOME=/path/to/Android/Sdk \
-XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
-GIZA_DM_RELAYS=wss://relay.twentyone.ist \
+XDG_DATA_HOME="$HOME/.local/share/civilist-flaco" \
+CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
   ./gradlew :composeApp:runUiDriver \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
 # Headless (over SSH / no display)
 ANDROID_HOME=/path/to/Android/Sdk \
-XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
-GIZA_DM_RELAYS=wss://relay.twentyone.ist \
-  ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless" \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+XDG_DATA_HOME="$HOME/.local/share/civilist-flaco" \
+CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
+  ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless" \
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
 Once `GIZA_UI_DRIVER_READY` prints, drive the live Compose semantics tree over the `0600` Unix
-domain socket (`$XDG_DATA_HOME/giza/ui-driver.sock`):
+domain socket (`$XDG_DATA_HOME/civilist/ui-driver.sock`, which `--profile flaco` resolves to
+`~/.local/share/civilist-flaco/civilist/`; pass `--socket` for any other place):
 
 ```bash
 docs/tools/giza-ui --profile flaco ping
@@ -185,7 +186,7 @@ docs/tools/giza-ui --profile flaco screenshot /tmp/flaco.png
 docs/tools/giza-ui --profile flaco quit
 ```
 
-Shared semantic tags live in `ist.civil.compose.ui.composable.widgets.UiTestTags` (`commonMain`),
+Shared semantic tags live in the library's `mobi.giza.compose.ui.composable.widgets.UiTestTags` (giza-ui),
 and Android `MainActivity` sets `testTagsAsResourceId = true` so `adb uiautomator dump` exposes
 the same `resource-id` names.
 
@@ -199,7 +200,7 @@ the same `resource-id` names.
 docs/tools/giza-ui --profile flaco tree
 
 # 2. Mac mini desktop over SSH (isolated profile via GIZA_UI_DRIVER_DATA_DIR or quoted --data-dir)
-# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/giza-mac-flaco" ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless"
+# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/civilist-mac-flaco" ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless"
 docs/tools/giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
 
 # 3. Attached Android device (SM_A566B via adb; use --text-stdin for sensitive inputs)
@@ -222,7 +223,7 @@ You can also alias targets in `~/.config/giza-ui/targets.json` (or `$GIZA_UI_TAR
   "flaco": { "backend": "desktop", "profile": "flaco" },
   "mac-flaco": { "backend": "ssh-desktop", "ssh": "macmini@192.168.0.129", "profile": "mac-flaco" },
   "android": { "backend": "android", "serial": "R5CY23WCEZJ", "package": "ist.civil.android.debug" },
-  "iphone12": { "backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.giza.dev" }
+  "iphone12": { "backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.ios" }
 }
 ```
 
@@ -232,23 +233,18 @@ Connect a device and make it visible with `adb devices`. From the repository roo
 
 ```bash
 ANDROID_HOME=/path/to/Android/Sdk ./gradlew :composeApp:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=ist.civil.compose.e2e.AndroidMlsDeviceRoundTripTest,ist.civil.compose.e2e.AndroidAppUiSmokeTest \
-  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+  -Pandroid.testInstrumentationRunnerArguments.class=ist.civil.compose.e2e.AndroidAppUiSmokeTest \
+  -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
-Omit the `-Pandroid.testInstrumentationRunnerArguments.class=...` argument to run the complete
-instrumented suite, including `AndroidDeviceSecurityValidationTest`.
+Omit the `-Pandroid.testInstrumentationRunnerArguments.class=...` argument to run civil.ist's
+complete instrumented suite. The MLS round trip and `AndroidDeviceSecurityValidationTest` run in
+giza-kmp, as `:giza-core:connectedDebugAndroidTest`.
 
 ### iOS simulator tests
 
-On macOS, run the Kotlin/Native MLS test from the repository root:
-
-```bash
-./gradlew :composeApp:iosSimulatorArm64Test \
-  --tests 'ist.civil.compose.e2e.IosMlsDeviceRoundTripTest'
-```
-
-Run the app-hosted XCUITest against an available simulator (choose a destination shown by
+The Kotlin/Native MLS test, `IosMlsDeviceRoundTripTest`, is giza-kmp's (`:giza-core:iosSimulatorArm64Test`).
+On macOS, run civil.ist's app-hosted XCUITest against an available simulator (choose a destination shown by
 `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosAppUITests -showdestinations`):
 
 ```bash
@@ -269,15 +265,15 @@ file-backed desktop keystore, AWT window/tray behavior, or jlinked DMG runtime. 
 automated lane supports macOS arm64 and runs from a configured checkout with JDK 21, CMake,
 and the Android SDK paths described in the README.
 
-Set `CIVILIST_E2E_WOK_BIN` to a checksum-verified wok 0.7.x macOS arm64 binary, then run:
+Run:
 
 ```bash
-CIVILIST_E2E_WOK_BIN=/path/to/wok bash docs/scripts/macos-desktop-smoke.sh
+bash docs/scripts/macos-desktop-smoke.sh
 ```
 
-The script runs the full JVM suite (`:composeApp:jvmTest`, including `MarmotDeviceGroupLiveJvmTest`
-against disposable local wok) and `createDistributable`/`packageDmg`, checks the JUnit totals, and
-prints the DMG SHA-256.
+The script runs civil.ist's JVM suite (`:composeApp:jvmTest`) and `createDistributable`/`packageDmg`,
+checks the JUnit totals, and prints the DMG SHA-256. The live-relay scenario against disposable
+wok is giza-kmp's, in its own `docs/scripts/macos-desktop-smoke.sh`.
 
 For an interactive packaged-app smoke, install and open the DMG app in the desktop session.
 Launching the executable directly over plain SSH is headless. To supply the dogfood relay, run
@@ -285,7 +281,7 @@ this inside the desktop `build` tmux session rather than through Finder:
 
 ```bash
 CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
-  "$HOME/Applications/Giza.app/Contents/MacOS/Giza"
+  "$HOME/Applications/Civilist.app/Contents/MacOS/Civilist"
 ```
 
 Use only a test-only desktop profile for this lane. Intel macOS, universal app packaging,

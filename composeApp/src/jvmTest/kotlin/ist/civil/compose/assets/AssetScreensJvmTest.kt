@@ -11,8 +11,8 @@ import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.identity.Identity
-import ist.civil.compose.ui.composable.showsAssetsRow
+import mobi.giza.compose.identity.Identity
+import ist.civil.compose.ui.composable.navigation.routes.AssetsRoute
 import ist.civil.compose.ui.view.model.AssetViewModel
 import ist.civil.compose.ui.view.model.AssetsViewModel
 import ist.civil.compose.ui.view.model.EditAssetUIState
@@ -149,9 +149,12 @@ class AssetScreensJvmTest {
     }
 
     @Test
-    fun `the profile screen offers assets only to a profile that can sign`() {
-        assertTrue(showsAssetsRow(canSign = true))
-        assertFalse(showsAssetsRow(canSign = false))
+    fun `the profile screen offers assets, as a row of civil_ist's own`() {
+        // The library shows a row that requires signing only where the profile can sign (D4).
+        val row = ist.civil.app.CivilistProfileActions.single()
+        assertEquals("assets", row.key)
+        assertTrue(row.requiresSigning)
+        assertEquals(AssetsRoute(activeUserPublicKey = "pk"), row.route("pk"))
     }
 
     @Test

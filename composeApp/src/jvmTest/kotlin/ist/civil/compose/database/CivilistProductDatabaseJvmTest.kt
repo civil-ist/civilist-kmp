@@ -8,7 +8,7 @@ import androidx.sqlite.execSQL
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import fr.acinq.phoenix.security.JvmKeyStore
-import ist.civil.compose.PlatformContext
+import mobi.giza.compose.PlatformContext
 import ist.civil.compose.assets.AssetRecord
 import ist.civil.compose.assets.AssetTestSupport
 import ist.civil.compose.assets.Money
@@ -17,11 +17,11 @@ import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.model.Asset
 import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.repository.DatabaseAssetRepository
-import ist.civil.compose.identity.Identity
-import ist.civil.compose.security.DatabaseSecretKeyException
-import ist.civil.compose.security.DatabaseSecretKeySource
-import ist.civil.compose.security.DatabaseSecretKeyStore
-import ist.civil.compose.security.DesktopKeyStoreBootstrap
+import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.security.DatabaseSecretKeyException
+import mobi.giza.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.security.DatabaseSecretKeyStore
+import mobi.giza.compose.security.DesktopKeyStoreBootstrap
 import ist.civil.compose.security.PendingProductErasureStore
 import ist.civil.compose.security.ProductDatabaseSecretKeyStore
 import java.io.File
@@ -45,7 +45,7 @@ import okio.Path.Companion.toPath
 /**
  * Verifies [CivilistProductDatabase] persistence, independent DEK sealing (`civilist-product-dek.enc`),
  * fail-closed missing-key checks, [CivilistProductDatabase.wipeData], and schema separation from
- * [CivilistDatabase].
+ * [GizaDatabase].
  */
 class CivilistProductDatabaseJvmTest {
     private val tempDirs = mutableListOf<File>()
@@ -169,12 +169,13 @@ class CivilistProductDatabaseJvmTest {
     }
 
     @Test
-    fun `exported schemas keep CivilistProductDatabase v1 separate from CivilistDatabase`() {
+    fun `exported schemas keep CivilistProductDatabase v1 separate from GizaDatabase`() {
         val schemaRoot = File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas")
         val productSchema = File(schemaRoot, "ist.civil.compose.database.CivilistProductDatabase/1.json")
-        val auxSchema70 = File(schemaRoot, "ist.civil.compose.database.CivilistDatabase/70.json")
+        // The library's schemas, from the submodule (composeApp/build.gradle.kts sets the directory).
+        val auxSchema70 = File(System.getProperty("civilist.librarySchemaDir"), "70.json")
         assertTrue(productSchema.isFile, "Missing exported CivilistProductDatabase schema at ${productSchema.path}")
-        assertTrue(auxSchema70.isFile, "Missing CivilistDatabase v70 schema at ${auxSchema70.path}")
+        assertTrue(auxSchema70.isFile, "Missing GizaDatabase v70 schema at ${auxSchema70.path}")
         val productJson = productSchema.readText()
         val auxJson = auxSchema70.readText()
         assertTrue("AssetAttestation" in productJson)
