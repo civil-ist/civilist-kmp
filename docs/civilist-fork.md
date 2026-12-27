@@ -505,12 +505,13 @@ keyed by public key, so no duplicate placeholder can come of it, and the library
 one. What is left is one unread synthetic event per owner. None of these loses a profile, a key or a
 group. The `aux.db` markers live in `MarmotDeviceGroupBlob`, which arrived at schema 67, so only an
 install of a civil.ist build at 67 to 72 can hold them; a 0.1.0 install at 65 has none.
-`CivilistHostJvmTest` pins each name; `DesktopLegacyLockJvmTest` runs a 0.1.x-style lock holder in a
-JVM of its own and checks civil.ist will not start beside it; `CivilistDatabaseUpgradeJvmTest`
+`CivilistHostJvmTest` pins each name. The desktop app and the UI driver both lock through
+`lockCivilistProfile`, and `DesktopLegacyLockJvmTest` runs a 0.1.x-style lock holder in a JVM of its
+own and checks each refuses to start beside the other, in either order, on the driver's `--data-dir` too; `CivilistDatabaseUpgradeJvmTest`
 carries both markers from a v72 `aux.db` through the library's migrations under civil.ist's owners.
 What the library does with the markers is giza-kmp's `HostLegacyMarkersJvmTest`.
 
-**iOS** was last built on a Mac at `ecefcc66` (giza-kmp `57223c5d`), before the bump to `bc0b9563`: `linkDebugFrameworkIosArm64` and an
+**iOS** was last built on a Mac at `ecefcc66` (giza-kmp `57223c5d`), before the bumps to `bc0b9563` and `84ee204e`, and not since: `linkDebugFrameworkIosArm64` and an
 unsigned `xcodebuild` of `Civilist.app` both succeed. On a cold checkout with Xcode 26.5, link the
 framework before `xcodebuild`, or the nested build of the crypto and secp256k1 natives crashes
 `SWBBuildService`.

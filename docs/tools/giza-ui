@@ -39,7 +39,7 @@ from typing import Any
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_ANDROID_PACKAGE = "ist.civil.android.debug"
-DEFAULT_IOS_BUNDLE_ID = "ist.civil.giza.dev"
+DEFAULT_IOS_BUNDLE_ID = "ist.civil.ios"
 DEFAULT_WDA_PORT = 8100
 
 SSH_UNIX_RELAY_SCRIPT = r"""
@@ -72,16 +72,16 @@ profile = sys.argv[1]
 timeout = float(sys.argv[2])
 if platform.system().lower() == "darwin":
     if profile:
-        sock_path = str((Path.home() / "Library" / "Application Support" / f"giza-{profile}" / "ui-driver.sock").resolve())
+        sock_path = str((Path.home() / "Library" / "Application Support" / f"civilist-{profile}" / "ui-driver.sock").resolve())
     else:
-        sock_path = str((Path.home() / "Library" / "Application Support" / "giza" / "ui-driver.sock").resolve())
+        sock_path = str((Path.home() / "Library" / "Application Support" / "civilist" / "ui-driver.sock").resolve())
 else:
     if profile:
-        sock_path = str((Path.home() / ".local" / "share" / f"giza-{profile}" / "giza" / "ui-driver.sock").resolve())
+        sock_path = str((Path.home() / ".local" / "share" / f"civilist-{profile}" / "civilist" / "ui-driver.sock").resolve())
     else:
         xdg = os.environ.get("XDG_DATA_HOME", "").strip()
         root = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
-        sock_path = str((root / "giza" / "ui-driver.sock").resolve())
+        sock_path = str((root / "civilist" / "ui-driver.sock").resolve())
 if not os.path.exists(sock_path):
     sys.stderr.write(f"Remote UI driver socket not found: {sock_path}\n")
     sys.exit(2)
@@ -148,8 +148,8 @@ def resolve_local_socket(socket_arg: str | None, profile_arg: str | None) -> Pat
     if profile_arg:
         system = platform.system().lower()
         if system == "darwin":
-            return (Path.home() / "Library" / "Application Support" / f"giza-{profile_arg}" / "ui-driver.sock").resolve()
-        return (Path.home() / ".local" / "share" / f"giza-{profile_arg}" / "giza" / "ui-driver.sock").resolve()
+            return (Path.home() / "Library" / "Application Support" / f"civilist-{profile_arg}" / "ui-driver.sock").resolve()
+        return (Path.home() / ".local" / "share" / f"civilist-{profile_arg}" / "civilist" / "ui-driver.sock").resolve()
 
     env_sock = os.environ.get("GIZA_UI_DRIVER_SOCKET", "").strip()
     if env_sock:
@@ -157,11 +157,11 @@ def resolve_local_socket(socket_arg: str | None, profile_arg: str | None) -> Pat
 
     system = platform.system().lower()
     if system == "darwin":
-        data_dir = Path.home() / "Library" / "Application Support" / "giza"
+        data_dir = Path.home() / "Library" / "Application Support" / "civilist"
     else:
         xdg = os.environ.get("XDG_DATA_HOME", "").strip()
         root = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
-        data_dir = root / "giza"
+        data_dir = root / "civilist"
     return (data_dir / "ui-driver.sock").resolve()
 
 

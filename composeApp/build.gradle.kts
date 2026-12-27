@@ -323,12 +323,14 @@ compose.resources {
 
 /**
  * civil.ist's own name rules over civil.ist's own code (docs/scripts/brand-audit.sh): Bennu only in
- * comments, Giza only in a comment or a `brand-exempt:` block. The library's code is giza-kmp's, and
+ * comments, Giza only in a comment or a `brand-exempt:` block, after brand-audit-test.sh shows the
+ * audit still reads its own regressions right. The library's code is giza-kmp's, and
  * its own brand audit -- which fails on any app's name in library code -- runs in its CI.
  */
 val brandAudit = tasks.register("brandAudit") {
     group = "verification"
     description = "Checks that civil.ist's own code names the apps it was forked from only where allowed."
+    bashCheck("docs/scripts/brand-audit-test.sh", "brand-audit.sh reads a case of its own regressions wrong. See the report above.")
     bashCheck("docs/scripts/brand-audit.sh", "civil.ist's code names an app it was forked from. See the report above.")
 }
 tasks.named("check") { dependsOn(brandAudit) }

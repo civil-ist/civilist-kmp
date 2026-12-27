@@ -306,7 +306,7 @@ class IosWdaBackendTest(unittest.TestCase):
 
         try:
             url = f"http://127.0.0.1:{port}"
-            backend = giza_ui.IosWdaBackend(wda_url=url, bundle_id="ist.civil.giza.dev")
+            backend = giza_ui.IosWdaBackend(wda_url=url, bundle_id="ist.civil.ios")
 
             ping = backend.execute({"cmd": "ping"}, 5.0)
             self.assertTrue(ping["ok"])
@@ -344,7 +344,7 @@ class IosWdaBackendTest(unittest.TestCase):
             quit_res = backend.execute({"cmd": "quit"}, 5.0)
             self.assertTrue(quit_res["ok"])
             term_post = next(b for m, p, b in recorded if m == "POST" and p == "/session/sess-1/wda/apps/terminate")
-            self.assertEqual(term_post["bundleId"], "ist.civil.giza.dev")
+            self.assertEqual(term_post["bundleId"], "ist.civil.ios")
         finally:
             server.shutdown()
             server.server_close()
@@ -360,7 +360,7 @@ class TargetConfigTest(unittest.TestCase):
                     "flaco": {"backend": "desktop", "profile": "flaco"},
                     "mac": {"backend": "ssh-desktop", "ssh": "macmini@192.168.0.129", "profile": "mac-flaco"},
                     "android": {"backend": "android", "serial": "R5CY23WCEZJ", "package": "ist.civil.android.debug"},
-                    "iphone12": {"backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.giza.dev"},
+                    "iphone12": {"backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.ios"},
                 }),
                 encoding="utf-8",
             )
@@ -368,7 +368,7 @@ class TargetConfigTest(unittest.TestCase):
 
             b_desk = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "flaco", "ping"]))
             self.assertIsInstance(b_desk, giza_ui.DesktopSocketBackend)
-            self.assertTrue(str(b_desk.sock_path).endswith("giza-flaco/giza/ui-driver.sock"))
+            self.assertTrue(str(b_desk.sock_path).endswith("civilist-flaco/civilist/ui-driver.sock"))
 
             b_ssh = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "mac", "ping"]))
             self.assertIsInstance(b_ssh, giza_ui.SshDesktopBackend)

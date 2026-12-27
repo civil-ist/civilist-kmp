@@ -42,7 +42,7 @@ jobs:
       # Bennu may only be named in comments, and Giza only in a comment, an identifier of the
       # library's, or protocol that says so under a brand-exempt: comment (docs/civilist-fork.md).
       - name: Check where Giza and Bennu are still named
-        run: docs/scripts/brand-audit.sh --check
+        run: docs/scripts/brand-audit-test.sh --check && docs/scripts/brand-audit.sh --check
 
       # No network import under assets/, AssetAttestation only in the register, kind 30450 only in
       # LocalOnlyKinds (docs/asset-management.md).

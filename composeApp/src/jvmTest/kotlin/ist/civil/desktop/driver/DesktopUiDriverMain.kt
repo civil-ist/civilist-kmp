@@ -26,10 +26,10 @@ import mobi.giza.compose.defaultAppDataDir
 import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.compose_multiplatform
-import mobi.giza.compose.security.DesktopProfileLock
 import mobi.giza.compose.security.DesktopStoragePermissions
 import mobi.giza.compose.ui.theme.GizaTheme
 import ist.civil.desktop.PassphraseGate
+import ist.civil.desktop.lockCivilistProfile
 import org.jetbrains.compose.resources.painterResource
 import java.awt.Dimension
 import java.io.File
@@ -105,6 +105,10 @@ internal fun parseDriverArgs(
     )
 }
 
+/** The profile the driver opens: `--data-dir`, else the desktop app's own. */
+internal fun driverProfileDir(args: DriverArgs): File =
+    args.dataDir?.absoluteFile ?: defaultAppDataDir(CivilistHost.desktopDataDirName)
+
 /**
  * Test-only Compose Desktop entry point exposing a `0600` Unix domain socket UI driver over the
  * real [PassphraseGate], [GizaRuntime], and [GizaApp]. Supports both `--headless`
@@ -112,8 +116,10 @@ internal fun parseDriverArgs(
  */
 fun main(args: Array<String>) {
     val parsed = parseDriverArgs(args)
-    val baseDir = parsed.dataDir?.absoluteFile ?: defaultAppDataDir(CivilistHost.desktopDataDirName)
-    val profileLock = DesktopProfileLock.acquire(baseDir)
+    val baseDir = driverProfileDir(parsed)
+    // The driver opens the same profile the app does, so it locks it the way the app does: a
+    // civil.ist 0.1.x process on it and the driver exclude each other (DesktopLegacyLockJvmTest).
+    val profileLock = lockCivilistProfile(baseDir)
     try {
         val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
         val socketPath = (parsed.socketPath ?: appDir.toPath().resolve("ui-driver.sock"))

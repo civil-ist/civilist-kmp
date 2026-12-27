@@ -158,21 +158,22 @@ headless mode (`--headless` uses `ImageComposeScene`, needing no display server)
 ```bash
 # Windowed (visible on screen)
 ANDROID_HOME=/path/to/Android/Sdk \
-XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
+XDG_DATA_HOME="$HOME/.local/share/civilist-flaco" \
 CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
   ./gradlew :composeApp:runUiDriver \
   -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
 # Headless (over SSH / no display)
 ANDROID_HOME=/path/to/Android/Sdk \
-XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
+XDG_DATA_HOME="$HOME/.local/share/civilist-flaco" \
 CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
   ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless" \
   -x :giza-kmp:lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
 Once `GIZA_UI_DRIVER_READY` prints, drive the live Compose semantics tree over the `0600` Unix
-domain socket (`$XDG_DATA_HOME/civilist/ui-driver.sock`):
+domain socket (`$XDG_DATA_HOME/civilist/ui-driver.sock`, which `--profile flaco` resolves to
+`~/.local/share/civilist-flaco/civilist/`; pass `--socket` for any other place):
 
 ```bash
 docs/tools/giza-ui --profile flaco ping
@@ -199,7 +200,7 @@ the same `resource-id` names.
 docs/tools/giza-ui --profile flaco tree
 
 # 2. Mac mini desktop over SSH (isolated profile via GIZA_UI_DRIVER_DATA_DIR or quoted --data-dir)
-# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/giza-mac-flaco" ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless"
+# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/civilist-mac-flaco" ./gradlew :composeApp:runUiDriver -Pcivilist.uiDriverArgs="--headless"
 docs/tools/giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
 
 # 3. Attached Android device (SM_A566B via adb; use --text-stdin for sensitive inputs)
@@ -222,7 +223,7 @@ You can also alias targets in `~/.config/giza-ui/targets.json` (or `$GIZA_UI_TAR
   "flaco": { "backend": "desktop", "profile": "flaco" },
   "mac-flaco": { "backend": "ssh-desktop", "ssh": "macmini@192.168.0.129", "profile": "mac-flaco" },
   "android": { "backend": "android", "serial": "R5CY23WCEZJ", "package": "ist.civil.android.debug" },
-  "iphone12": { "backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.giza.dev" }
+  "iphone12": { "backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.ios" }
 }
 ```
 

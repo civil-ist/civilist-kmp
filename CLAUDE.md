@@ -107,7 +107,8 @@ const val TAG_APPROVAL = "giza-approval"
 
 `./gradlew check` runs `docs/scripts/brand-audit.sh --check`: Bennu anywhere in civil.ist's code
 but a comment, Giza in a Kotlin string, a resource, a plist, an Xcode project or Swift outside a
-comment or a `brand-exempt:` block.
+comment or a `brand-exempt:` block. `docs/scripts/brand-audit-test.sh` runs first: a case the audit
+once read wrong goes there.
 
 ## Moving the library
 

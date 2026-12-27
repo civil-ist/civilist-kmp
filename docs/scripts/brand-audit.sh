@@ -88,41 +88,54 @@ audit() {
             continue
         fi
         awk -v path="$path" -v name="$name" -v allow="$allow_exempt" -v strings_only="$strings_only" '
-            # What of line is inside a Kotlin string literal, ordinary or raw. A raw string (""")
-            # may run over several lines, so in_raw carries from one line to the next. Outside a
-            # string, a // comment ends the line and a KDoc or block-comment line is all comment,
-            # so a """ written in a comment never opens a raw string.
-            function kt_strings(line,   out, raw_at, str_at, str_len, slash_at, first, lead) {
+            # What of line is inside a Kotlin string literal, ordinary or raw, read a character at a
+            # time. A raw string (""") and a block comment (/* */, which nests) may run over several
+            # lines, so in_raw and in_block carry from one line to the next. Outside a string, // ends
+            # the line, and a character literal is skipped, so a quote in one opens nothing.
+            function kt_strings(line,   out, i, n, c, j) {
                 out = ""
-                if (!in_raw) {
-                    lead = line; sub(/^[ \t]+/, "", lead)
-                    if (lead ~ /^\/\*/ || lead ~ /^\*/) return out
-                }
-                while (1) {
+                n = length(line)
+                i = 1
+                while (i <= n) {
                     if (in_raw) {
-                        raw_at = index(line, "\"\"\"")
-                        if (!raw_at) return out line
-                        out = out substr(line, 1, raw_at - 1)
-                        line = substr(line, raw_at + 3)
-                        in_raw = 0
+                        if (substr(line, i, 3) == "\"\"\"") { in_raw = 0; i += 3; continue }
+                        out = out substr(line, i, 1); i++; continue
+                    }
+                    if (in_block) {
+                        if (substr(line, i, 2) == "*/") { in_block--; i += 2; continue }
+                        if (substr(line, i, 2) == "/*") { in_block++; i += 2; continue }
+                        i++; continue
+                    }
+                    c = substr(line, i, 1)
+                    if (substr(line, i, 3) == "\"\"\"") { in_raw = 1; i += 3; continue }
+                    if (substr(line, i, 2) == "//") return out
+                    if (substr(line, i, 2) == "/*") { in_block = 1; i += 2; continue }
+                    if (c == "\"") {
+                        # An ordinary string ends on its line, at the first quote no backslash escapes.
+                        out = out c; i++
+                        while (i <= n) {
+                            c = substr(line, i, 1)
+                            if (c == "\\") { out = out substr(line, i, 2); i += 2; continue }
+                            out = out c; i++
+                            if (c == "\"") break
+                        }
                         continue
                     }
-                    raw_at = index(line, "\"\"\"")
-                    slash_at = index(line, "//")
-                    str_at = 0
-                    if (match(line, /"([^"\\]|\\.)*"/)) { str_at = RSTART; str_len = RLENGTH }
-                    # The earliest of the three decides; at the same place, """ is a raw string.
-                    first = 0
-                    if (raw_at) first = raw_at
-                    if (str_at && (!first || str_at < first)) first = str_at
-                    if (slash_at && (!first || slash_at < first)) first = slash_at
-                    if (!first || first == slash_at) return out
-                    if (first == raw_at) { in_raw = 1; line = substr(line, raw_at + 3); continue }
-                    out = out substr(line, str_at, str_len)
-                    line = substr(line, str_at + str_len)
+                    if (c == "\047") {
+                        # A character literal, \047 being its quote: one character, or a backslash escape.
+                        if (substr(line, i + 1, 1) == "\\") {
+                            j = index(substr(line, i + 3), "\047")
+                            i = j ? i + 3 + j : n + 1
+                        } else {
+                            i += 3
+                        }
+                        continue
+                    }
+                    i++
                 }
+                return out
             }
-            BEGIN { exempt = 0; xml = 0; in_raw = 0 }
+            BEGIN { exempt = 0; xml = 0; in_raw = 0; in_block = 0 }
             {
                 is_kt = path ~ /\.kt$/
                 was_raw = in_raw
@@ -140,8 +153,9 @@ audit() {
                 }
                 if (!index(lower, name)) next
                 if (exempt) next
-                # Comments in Kotlin, Swift, Gradle scripts and pbxproj: //, /* and KDoc lines.
-                if (!was_raw && path ~ /\.(kt|kts|swift|pbxproj)$/ && (code ~ /^\/\// || code ~ /^\/\*/ || code ~ /^\*/)) next
+                # Comments in Kotlin, Swift, Gradle scripts and pbxproj: //, /* and KDoc lines. Kotlin
+                # read for its strings needs none of this: kt_strings already knows its comments.
+                if (!was_raw && !(strings_only && is_kt) && path ~ /\.(kt|kts|swift|pbxproj)$/ && (code ~ /^\/\// || code ~ /^\/\*/ || code ~ /^\*/)) next
                 # Comments in YAML, shell, Ruby and xcconfig.
                 if (path ~ /\.(yml|yaml|sh|rb|xcconfig)$/ && code ~ /^(#|\/\/)/) next
                 # The gradle scripts name the library coordinates and paths; the Bennu rule covers them.

@@ -61,7 +61,6 @@ import ist.civil.app.resources.Res as AppRes
 import ist.civil.app.resources.civilist_logo
 import mobi.giza.compose.defaultAppDataDir
 import mobi.giza.compose.security.DesktopKeyStoreBootstrap
-import mobi.giza.compose.security.DesktopProfileLock
 import mobi.giza.compose.security.DesktopStoragePermissions
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.unlock_s
@@ -87,7 +86,7 @@ fun main() {
     val rawAppDir = defaultAppDataDir(CivilistHost.desktopDataDirName)
     val profileLock = try {
         // Takes 0.1.x's .civilist-profile.lock too, so an upgrade never runs beside a 0.1.x process.
-        DesktopProfileLock.acquire(rawAppDir, CivilistHost.legacyNames)
+        lockCivilistProfile(rawAppDir)
     } catch (e: IllegalStateException) {
         System.err.println(e.message ?: "civil.ist is already running for $rawAppDir")
         exitProcess(1)
