@@ -1,0 +1,146 @@
+package ist.civil.compose.goals
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import ist.civil.compose.database.model.ActionKind
+import ist.civil.compose.repository.ClearImpact
+import ist.civil.compose.ui.composable.GoalScreen
+import ist.civil.compose.ui.view.model.CellTarget
+import ist.civil.compose.ui.view.model.GoalUIState
+import ist.civil.compose.ui.view.model.GoalViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
+import mobi.giza.compose.ui.theme.GizaTheme
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** docs/harada-method.md, Phase 4a: the grid, through its view model and in a composition. */
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+class GoalGridJvmTest {
+    private val h = GoalHarness()
+
+    @AfterTest
+    fun tearDown() = h.close()
+
+    private fun <T> withMain(block: suspend () -> T): T {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        return try {
+            runBlocking { block() }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    private suspend fun GoalViewModel.settled(done: (GoalUIState) -> Boolean): GoalUIState =
+        withTimeout(10_000) { state.first { !it.loading && done(it) } }
+
+    private suspend fun GoalViewModel.saveAndWait(target: CellTarget, draft: CellDraft): Boolean {
+        val done = CompletableDeferred<Boolean>()
+        save(target, draft) { done.complete(it) }
+        return withTimeout(10_000) { done.await() }
+    }
+
+    private fun karmaInCentre(state: GoalUIState): Ow64Cell.Pillar =
+        Ow64Grid.block(state.chart!!, Ow64Grid.MIDDLE).filterIsInstance<Ow64Cell.Pillar>().single { it.position == Ow64Fixtures.KARMA }
+
+    @Test
+    fun `filling a pillar's actions shows on it in the centre block`() = withMain {
+        val id = h.repository.createGoal(GoalDraft(title = "#1 pick, 8 teams"))
+        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        assertTrue(vm.saveAndWait(CellTarget.Pillar(Ow64Fixtures.KARMA), CellDraft(text = "Karma")))
+        assertTrue(vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 0), CellDraft(text = "Respect umpires")))
+        assertEquals(1, karmaInCentre(vm.settled { s -> s.chart?.allActions()?.size == 1 }).filledActions)
+
+        (1..7).forEach { a -> vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, a), CellDraft(text = "Action $a")) }
+        assertEquals(8, karmaInCentre(vm.settled { s -> s.chart?.allActions()?.size == 8 }).filledActions)
+    }
+
+    @Test
+    fun `a Mon Wed Fri routine is on Monday's sheet and not Tuesday's`() = withMain {
+        val id = h.threadChart()
+        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val mwf = Weekdays.bit(DayOfWeek.MONDAY) or Weekdays.bit(DayOfWeek.WEDNESDAY) or Weekdays.bit(DayOfWeek.FRIDAY)
+        vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 2), CellDraft(text = "Be positive", kind = ActionKind.ROUTINE, weekdays = mwf))
+        vm.settled { s -> s.routines == 1 }
+
+        val book = h.repository.book()
+        val monday = TodaySheet.build(book.goals, book.pillars, book.actions, book.checks, LocalDate(2026, 12, 28))
+        val tuesday = TodaySheet.build(book.goals, book.pillars, book.actions, book.checks, LocalDate(2026, 12, 29))
+        assertEquals(listOf("Be positive"), monday.groups.flatMap { g -> g.routines.map { it.action.title } })
+        assertEquals(0, tuesday.total)
+    }
+
+    @Test
+    fun `clearing a pillar with five actions says five, then clears them`() = withMain {
+        val id = h.threadChart()
+        h.repository.setAction(id, Ow64Fixtures.KARMA, 4, CellDraft(text = "Thank the groundstaff"))
+        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        vm.settled { it.chart != null }
+        assertEquals(ClearImpact(actions = 5, ticks = 0), vm.clearImpact(CellTarget.Pillar(Ow64Fixtures.KARMA)))
+
+        val cleared = CompletableDeferred<Boolean>()
+        vm.clear(CellTarget.Pillar(Ow64Fixtures.KARMA)) { cleared.complete(it) }
+        assertTrue(withTimeout(10_000) { cleared.await() })
+        val after = vm.settled { s -> s.chart?.pillarAt(Ow64Fixtures.KARMA) == null }
+        assertEquals(Completeness(7, 0), Ow64Grid.completeness(after.chart!!))
+    }
+
+    @Test
+    fun `zooming in and stepping out, and moving a pillar keeps the person with it`() = withMain {
+        val id = h.threadChart()
+        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        vm.settled { it.chart != null }
+        vm.goTo(Ow64Fixtures.KARMA)
+        assertEquals(Ow64Fixtures.KARMA, vm.state.value.pillar)
+
+        val moved = CompletableDeferred<Boolean>()
+        vm.move(CellTarget.Pillar(Ow64Fixtures.KARMA), 0) { moved.complete(it) }
+        assertTrue(withTimeout(10_000) { moved.await() })
+        assertEquals(0, vm.state.value.pillar)
+        assertEquals("Karma", vm.settled { s -> s.chart?.pillarAt(0)?.title == "Karma" }.chart?.pillarAt(0)?.title)
+
+        vm.showWholeGrid(true)
+        assertTrue(vm.stepOut())
+        assertFalse(vm.state.value.wholeGrid)
+        assertTrue(vm.stepOut())
+        assertEquals(null, vm.state.value.pillar)
+        assertFalse(vm.stepOut(), "at the centre, back leaves the page")
+    }
+
+    @Test
+    fun `a phone-width grid reads every cell in full and zooms to a pillar`() = runDesktopComposeUiTest(360, 900) {
+        val id = runBlocking { h.threadChart() }
+        setContent {
+            GizaTheme {
+                ProvideSnackbarHost {
+                    GoalScreen(goalId = id, repository = h.repository, onEditGoal = {}, onDeleted = {}, onNavigateBack = {})
+                }
+            }
+        }
+        val karma = "Pillar 7 of 8, Karma, 4 of 8 actions"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(karma).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Pillar 1 of 8, Body, 0 of 8 actions").assertExists()
+        onNodeWithContentDescription("Goal, #1 pick, 8 teams").assertExists()
+
+        onNodeWithContentDescription(karma).performClick()
+        val litter = "Action 2 of 8 in Karma, Pick up litter, idea"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(litter).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Action 5 of 8 in Karma, empty").assertExists()
+    }
+}

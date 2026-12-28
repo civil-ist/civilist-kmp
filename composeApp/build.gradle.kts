@@ -97,6 +97,8 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.navigation.compose)
+            // Back steps out of a goal's block before it leaves the page (docs/harada-method.md, Phase 4a).
+            implementation(libs.navigationevent.compose)
             implementation(libs.androidx.room3.runtime)
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.androidx.lifecycle.viewmodelCompose)

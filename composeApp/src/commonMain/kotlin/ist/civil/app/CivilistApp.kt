@@ -24,6 +24,7 @@ import ist.civil.compose.ui.composable.AssetsScreen
 import ist.civil.compose.ui.composable.CategoriesScreen
 import ist.civil.compose.ui.composable.EditAssetScreen
 import ist.civil.compose.ui.composable.EditGoalScreen
+import ist.civil.compose.ui.composable.GoalScreen
 import ist.civil.compose.ui.composable.GoalsScreen
 import ist.civil.compose.ui.composable.LabelsScreen
 import ist.civil.compose.ui.composable.VerifyAttestationScreen
@@ -32,6 +33,7 @@ import ist.civil.compose.ui.composable.navigation.routes.AssetsRoute
 import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditGoalRoute
+import ist.civil.compose.ui.composable.navigation.routes.GoalRoute
 import ist.civil.compose.ui.composable.navigation.routes.GoalsRoute
 import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
 import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
@@ -257,7 +259,7 @@ private fun NavGraphBuilder.goalDestinations(
         GoalsScreen(
             activeUserPublicKey = route.activeUserPublicKey,
             repository = assets.goalRepository,
-            onOpenGoal = { id -> navController.navigate(route = EditGoalRoute(route.activeUserPublicKey, id)) },
+            onOpenGoal = { id -> navController.navigate(route = GoalRoute(route.activeUserPublicKey, id)) },
             onNavigateToRoute = { next -> navController.navigate(route = next) },
             onNavigateBack = { navController.popBackStack() },
         )
@@ -267,7 +269,26 @@ private fun NavGraphBuilder.goalDestinations(
         EditGoalScreen(
             repository = assets.goalRepository,
             goalId = route.goalId,
-            onSaved = { navController.popBackStack() },
+            onSaved = { id ->
+                if (route.goalId == null) {
+                    // A new goal goes straight to its empty grid: the grid is the method.
+                    navController.navigate(route = GoalRoute(route.activeUserPublicKey, id)) {
+                        popUpTo<EditGoalRoute> { inclusive = true }
+                    }
+                } else {
+                    navController.popBackStack()
+                }
+            },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<GoalRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<GoalRoute>()
+        GoalScreen(
+            goalId = route.goalId,
+            repository = assets.goalRepository,
+            onEditGoal = { navController.navigate(route = EditGoalRoute(route.activeUserPublicKey, route.goalId)) },
+            onDeleted = { navController.popBackStack() },
             onNavigateBack = { navController.popBackStack() },
         )
     }
