@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  civil.ist's own strings for goals on a profile (docs/harada-method.md): sentence case, and
+  plurals where a count is in the words.
+-->
+<resources>
+    <string name="goals">Goals</string>
+    <string name="goals_row_empty">Set your first goal</string>
+    <string name="goals_empty">One goal, eight pillars, sixty-four actions. Start with the goal.</string>
+    <string name="goals_error">Your goals could not be read.</string>
+    <string name="add_goal">Add goal</string>
+    <string name="edit_goal">Edit goal</string>
+    <string name="goal_save">Save</string>
+    <string name="goal_saved">Goal saved</string>
+    <string name="goal_title">Your goal</string>
+    <string name="goal_title_help">One long-term goal, meaningful and specific.</string>
+    <string name="goal_problem_title">A goal needs a few words.</string>
+    <string name="goal_problem_too_long">That is longer than this field holds.</string>
+    <string name="goal_why">Why it matters to you</string>
+    <string name="goal_why_help">What reaching it would mean.</string>
+    <string name="goal_measure">How you’ll know you’ve reached it</string>
+    <string name="goal_measure_help">Something you could point to.</string>
+    <string name="goal_serves">Who else does this serve?</string>
+    <string name="goal_serves_help">The method asks how a goal helps others, not only you.</string>
+    <string name="goal_obstacles">What stands in your way?</string>
+    <string name="goal_obstacles_help">Your weaknesses, named, so the pillars can answer them.</string>
+    <string name="goal_target_date">By when</string>
+    <string name="goal_choose_date">Choose date</string>
+    <string name="goal_clear_date">Clear</string>
+    <string name="goal_date_ok">Done</string>
+    <string name="goal_no_date">No date</string>
+    <string name="goal_cancel">Cancel</string>
+    <string name="goal_overdue">Overdue</string>
+    <plurals name="goal_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="goal_by_date">By %1$s</string>
+    <string name="goal_deadline">%1$s · %2$s</string>
+    <string name="goal_focus">Focus</string>
+    <string name="goal_make_focus">Make focus</string>
+    <string name="goal_mark_achieved">Mark achieved</string>
+    <string name="goal_archive">Archive</string>
+    <string name="goal_restore">Restore</string>
+    <string name="goal_delete">Delete</string>
+    <string name="goal_more">More for this goal</string>
+    <string name="goal_delete_title">Delete this goal?</string>
+    <string name="goal_delete_body">Its pillars, actions and ticks go with it. Journal entries stay.</string>
+    <string name="goals_active">Active</string>
+    <string name="goals_achieved">Achieved</string>
+    <string name="goals_archived">Archived</string>
+    <string name="goals_section_show">Show %1$s</string>
+    <string name="goals_section_hide">Hide %1$s</string>
+    <string name="goal_actions_filled">%1$d of 64 actions</string>
+    <string name="goal_week_rate">%1$d of %2$d routines this week</string>
+</resources>

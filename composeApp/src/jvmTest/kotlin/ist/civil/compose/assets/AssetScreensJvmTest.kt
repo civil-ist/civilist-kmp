@@ -151,7 +151,7 @@ class AssetScreensJvmTest {
     @Test
     fun `the profile screen offers assets, as a row of civil_ist's own`() {
         // The library shows a row that requires signing only where the profile can sign (D4).
-        val row = ist.civil.app.CivilistProfileActions.single()
+        val row = ist.civil.app.CivilistProfileActions.single { it.key == "assets" }
         assertEquals("assets", row.key)
         assertTrue(row.requiresSigning)
         assertEquals(AssetsRoute(activeUserPublicKey = "pk"), row.route("pk"))
