@@ -1,6 +1,14 @@
 package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material3.Card
+import androidx.compose.ui.Alignment
+import ist.civil.app.resources.today_open
+import ist.civil.app.resources.today_summary
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -67,8 +75,8 @@ fun GoalsScreen(
     onOpenGoal: (String) -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     onNavigateBack: () -> Unit,
+    onOpenToday: () -> Unit,
     topBarActions: @Composable () -> Unit = {},
-    header: LazyListScope.(GoalsUIState.Loaded) -> Unit = {},
 ) {
     val viewModel: GoalsViewModel = viewModel(factory = GoalsViewModel.factory(repository))
     LaunchedEffect(true) { viewModel.initiate() }
@@ -115,7 +123,7 @@ fun GoalsScreen(
                         modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                     )
                 } else {
-                    GoalList(state, actions, onOpenGoal, header, Modifier.fillMaxSize().padding(padding).readableContent())
+                    GoalList(state, actions, onOpenGoal, onOpenToday, Modifier.fillMaxSize().padding(padding).readableContent())
                 }
             }
         }
@@ -127,7 +135,7 @@ private fun GoalList(
     state: GoalsUIState.Loaded,
     actions: GoalActions,
     onOpenGoal: (String) -> Unit,
-    header: LazyListScope.(GoalsUIState.Loaded) -> Unit,
+    onOpenToday: () -> Unit,
     modifier: Modifier,
 ) {
     var achievedOpen by rememberSaveable { mutableStateOf(false) }
@@ -139,7 +147,9 @@ private fun GoalList(
         contentPadding = PaddingValues(MaterialTheme.spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
     ) {
-        header(state)
+        if (state.todayTotal > 0) {
+            item(key = "today") { TodayCard(state, onOpenToday) }
+        }
         state.focus?.let { focus -> item(key = focus.goal.id) { GoalCardView(focus, actions, onOpen = { onOpenGoal(focus.goal.id) }) } }
         if (state.active.isNotEmpty()) {
             item(key = "active-heading") {
@@ -160,4 +170,22 @@ private fun GoalList(
 
 private fun LazyListScope.cards(cards: List<GoalCard>, actions: GoalActions, onOpenGoal: (String) -> Unit) {
     items(cards, key = { it.goal.id }) { card -> GoalCardView(card, actions, onOpen = { onOpenGoal(card.goal.id) }) }
+}
+
+/** Today's routines at the top of the list (Phase 5): how many are done, opening the check sheet. */
+@Composable
+private fun TodayCard(state: GoalsUIState.Loaded, onOpenToday: () -> Unit) {
+    Card(onClick = onOpenToday, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+        ) {
+            Icon(Icons.Default.Checklist, contentDescription = Decorative)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(Res.string.today_open), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(Res.string.today_summary, state.todayDone, state.todayTotal), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
 }

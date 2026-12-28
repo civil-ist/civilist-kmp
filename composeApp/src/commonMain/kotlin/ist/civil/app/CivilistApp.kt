@@ -25,6 +25,8 @@ import ist.civil.compose.ui.composable.CategoriesScreen
 import ist.civil.compose.ui.composable.EditAssetScreen
 import ist.civil.compose.ui.composable.EditGoalScreen
 import ist.civil.compose.ui.composable.GoalScreen
+import ist.civil.compose.ui.composable.MonthSheetScreen
+import ist.civil.compose.ui.composable.TodayScreen
 import ist.civil.compose.ui.composable.GoalsScreen
 import ist.civil.compose.ui.composable.LabelsScreen
 import ist.civil.compose.ui.composable.VerifyAttestationScreen
@@ -34,6 +36,8 @@ import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditGoalRoute
 import ist.civil.compose.ui.composable.navigation.routes.GoalRoute
+import ist.civil.compose.ui.composable.navigation.routes.MonthSheetRoute
+import ist.civil.compose.ui.composable.navigation.routes.TodayRoute
 import ist.civil.compose.ui.composable.navigation.routes.GoalsRoute
 import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
 import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
@@ -262,7 +266,20 @@ private fun NavGraphBuilder.goalDestinations(
             onOpenGoal = { id -> navController.navigate(route = GoalRoute(route.activeUserPublicKey, id)) },
             onNavigateToRoute = { next -> navController.navigate(route = next) },
             onNavigateBack = { navController.popBackStack() },
+            onOpenToday = { navController.navigate(route = TodayRoute(route.activeUserPublicKey)) },
         )
+    }
+    composable<TodayRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<TodayRoute>()
+        TodayScreen(
+            repository = assets.goalRepository,
+            initialDay = route.day?.let { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() },
+            onOpenMonth = { navController.navigate(route = MonthSheetRoute(route.activeUserPublicKey)) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<MonthSheetRoute> {
+        MonthSheetScreen(repository = assets.goalRepository, onNavigateBack = { navController.popBackStack() })
     }
     composable<EditGoalRoute> { backStackEntry ->
         val route = backStackEntry.toRoute<EditGoalRoute>()
