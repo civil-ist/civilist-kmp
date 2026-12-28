@@ -223,15 +223,16 @@ private fun TodayCard(state: GoalsUIState.Loaded, onOpenToday: () -> Unit, onOpe
     Card(onClick = onOpenToday, modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
         ) {
             Icon(Icons.Default.Checklist, contentDescription = Decorative)
+            // The chip goes under the words, not beside them, so the title keeps the card's width.
             Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(Res.string.today_open), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(Res.string.today_summary, state.todayDone, state.todayTotal), style = MaterialTheme.typography.bodyMedium)
+                JournalChip(state.journalWritten, onOpenTodayEntry)
             }
-            JournalChip(state.journalWritten, onOpenTodayEntry)
         }
     }
 }

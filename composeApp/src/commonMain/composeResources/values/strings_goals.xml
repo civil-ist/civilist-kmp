@@ -76,9 +76,9 @@
     <string name="sheet_text_pillar">Pillar</string>
     <string name="sheet_text_action">What you will do</string>
     <string name="sheet_what_is_it">What is it?</string>
-    <string name="sheet_idea">Just an idea</string>
-    <string name="sheet_task">A task</string>
-    <string name="sheet_routine">A daily routine</string>
+    <string name="sheet_idea">Idea</string>
+    <string name="sheet_task">Task</string>
+    <string name="sheet_routine">Routine</string>
     <string name="sheet_due">Due</string>
     <string name="sheet_days">Which days</string>
     <string name="sheet_no_days">Choose at least one day.</string>

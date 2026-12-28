@@ -185,7 +185,7 @@ task (filled when done), a repeat mark for a routine.
 **Editing a cell**, from either view, opens the same bottom sheet: in the grid by tapping a
 cell, in the list by tapping an action row or a pillar's edit button (tapping a pillar row itself
 opens or closes it). The sheet has the text, and for an action, **What is it?** with three
-choices: *Just an idea*, *A task*, *A daily routine*. A task can have a due date. A routine has a
+choices: *Idea*, *Task*, *Routine*. A task can have a due date. A routine has a
 schedule: every day, or chosen days of the week (D8). **Move to…** swaps it with another
 position: another pillar's place around the goal, or another action's place in the same pillar.
 **Clear** empties the cell; clearing a pillar with actions, or a routine with ticks, says what
@@ -645,8 +645,10 @@ way to post its own, let alone at a time of day.
   nothing: the back handler was on whenever a pillar was the current place, but the list has nothing
   to step out of. `GoalUIState.backStepsOut` now decides both the handler and `stepOut`. And the month
   sheet opened on the 1st, with today off the right edge; `MonthSheet.todayIndex` now scrolls it to
-  today. Two layout nits are left: *A daily routine* wraps to two lines in the sheet's segmented
-  button at 720 px wide, and the Today card's chip squeezes its title into two lines.
+  today. It also found two layout faults, fixed after it: *A daily routine* wrapped to two lines in
+  the sheet's segmented button at 720 px wide, so the kinds are one word each (*Idea*, *Task*,
+  *Routine*); and the Today card's journal chip squeezed its title, so the chip sits under the
+  card's words.
 - **A task is marked done from its cell sheet as well as the check sheet.** The check sheet lists
   only tasks that are due, so a task with no due date had no way to be done.
 

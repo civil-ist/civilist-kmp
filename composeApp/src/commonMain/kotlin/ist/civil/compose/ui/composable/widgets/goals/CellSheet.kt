@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import ist.civil.app.resources.Res
 import ist.civil.app.resources.clear_action_title
 import ist.civil.app.resources.clear_actions
@@ -159,7 +160,11 @@ fun EditCellSheet(
                             selected = draft.kind == kind,
                             onClick = { draft = draft.copy(kind = kind) },
                             shape = SegmentedButtonDefaults.itemShape(index, kinds.size),
-                        ) { Text(stringResource(label)) }
+                        ) {
+                            // One word each, so three fit a phone's width beside the selected check
+                            // mark; one line, whatever the language makes of them.
+                            Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
                 when (draft.kind) {
