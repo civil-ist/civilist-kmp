@@ -13,9 +13,13 @@ way the Harada Method works them:
    An action can stay an idea, become a one-off task with a done mark, or become a routine with a
    schedule. Routines due today make a check sheet. A short journal entry closes the day.
 
-**Not started.** Drafted on 2026-12-28 against `93d8f1ee` (`civilist`), giza-kmp `86bd2b9f`,
-`CivilistProductDatabase` v1. Everything here is civil.ist's own code, in civil.ist's own database;
-only Phase 9 touches the library, and only if O3 says so.
+**Built, Phases 0 to 8, on `CivilistProductDatabase` v2, without a feature flag**, pending the
+device run (Phase 10). Phase 9 (reminders) waits on a giza-kmp seam. After Phase 8 the whole `jvmTest` is 194/194, 81 of them goals', and
+`./gradlew check` is green. Drafted on 2026-12-28 against
+`93d8f1ee` (`civilist`), giza-kmp `86bd2b9f`. The owner's decisions O1 to O5 were built as this plan
+recommends them: nothing published, nothing signed, export as text by hand, no Today tab, and
+reminders left to Phase 9. *What the plan said, and what it turned out to be* records where the
+build chose differently.
 
 ## The method, as the source tells it
 
@@ -45,18 +49,18 @@ Four things the thread says that the plan takes as requirements:
 
 | phase | commit | checked |
 |---|---|---|
-| 0 | not done | |
-| 1 | not done | |
-| 2 | not done | |
-| 3 | not done | |
-| 4a | not done | |
-| 4b | not done | |
-| 5 | not done | |
-| 6 | not done | |
-| 7 | not done | |
-| 8 | not done | optional, O4 |
-| 9 | not done | optional, O3; a giza-kmp PR, then a bump |
-| 10 | not done | device run |
+| 0 | `01373ee2` | `GoalPremiseJvmTest` 3/3: a day from an injected clock and zone, a tick's day surviving a change of zone, the cipher on empty and long non-ASCII text bound to its row |
+| 1 | `784041dc` | `GoalDaoJvmTest` 7/7, `CivilistProductDatabaseMigrationJvmTest` 1/1 (a sealed v1 register opens at v2), `CivilistProductDatabaseJvmTest` 17/17 with the v2 schema checked; `asset-audit.sh` refuses a network import under `goals/` |
+| 2 | `9bdd507f` | `Ow64GridTest` 8/8, `Ow64OutlineTest` 4/4, `RoutineStatsTest` 6/6, `GoalDraftTest` 5/5, `TodaySheetTest` 3/3, `DatabaseGoalRepositoryJvmTest` 10/10 |
+| 3 | `c2a777a0` | `GoalScreensJvmTest` 6/6 |
+| 4a | `a1a3e35e` | `GoalGridJvmTest` 5/5, one a composition at 360 wide; 6/6 with marking a task done from its sheet |
+| 4b | `c6889bcb` | `GoalListJvmTest` 5/5, one a composition at 360 wide |
+| 5 | `5b96acd4` | `MonthSheetTest` 2/2, `TodayScreensJvmTest` 3/3 |
+| 6 | `3fcb3673` | `JournalScreensJvmTest` 5/5 |
+| 7 | `5a714502` | `ForgetGoalsJvmTest` 1/1 through the library's forget path, `GoalPaneJvmTest` 5/5 at 1200 and 400 wide |
+| 8 | `85de7517` | `GoalTextTest` 1/1 |
+| 9 | not done | O3: needs a giza-kmp seam for a host's scheduled notification first |
+| 10 | not done | **No device run**: Android, desktop and iOS are not checked. Every screen is checked through its view model on a real database, and the grid, list and panes in compositions |
 
 Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`. Paths
 starting `G/` are the library's, under `giza-kmp/`.
@@ -615,6 +619,30 @@ way to post its own, let alone at a time of day.
   relaunch to see the choice kept. TalkBack and VoiceOver through one block of the grid and
   through the list. Desktop has no system back, so every pushed screen's back button is part of the run.
 - Update *Where it stands*.
+
+## What the plan said, and what it turned out to be
+
+- **Phase 0's migration premise moved to Phase 1** (`CivilistProductDatabaseMigrationJvmTest`).
+  Room's auto-migration reads the exported schemas at compile time, so a scratch database class
+  would have tested a different migration. The test builds a real v1 file instead: the persistent
+  database seals an asset, then the file is put back to v1 (goal tables dropped, `user_version` 1,
+  v1's identity hash) and reopened.
+- **The erasure on open had its own list of tables.** `ProductDatabaseSecretCipherHolder` deletes a
+  pending owner's rows from `OWNER_TABLES` before Room's DAOs are used, and decides whether the file
+  holds rows from `PRODUCT_TABLES`. Both name the goal tables now, children first, as
+  `deleteOwnerInTx` does. The plan named only `deleteOwnerInTx`.
+- **`asset-audit.sh` has no test file.** The plan said one in `docs/scripts/` gains a case; only the
+  brand audit has one. The new rule was checked by hand with a probe file importing `RelayPool`.
+- **The profile row has no supporting text.** `HostProfileAction` carries a label and nothing else,
+  so the row says *Goals*, not the focus goal's title. Showing it needs a library seam (giza-kmp).
+- **D13's hint names the method, not its author**: *The method suggests a handful of routines*.
+  Phase 3 says no string names the method's author; the plan's D13 example did.
+- **View models expose a `StateFlow`**, collected by the screens, so a test awaits a state on its
+  flow instead of polling with `delay`. The journal's save delay is a constructor argument, 0 in
+  tests.
+- **Strings are in `strings_goals.xml`**, beside the register's `strings.xml`.
+- **A task is marked done from its cell sheet as well as the check sheet.** The check sheet lists
+  only tasks that are due, so a task with no due date had no way to be done.
 
 ## What this plan does not do
 
