@@ -275,6 +275,7 @@ private fun NavGraphBuilder.goalDestinations(
             onOpenTodayEntry = {
                 navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, assets.goalRepository.today().toString()))
             },
+            onEditGoal = { id -> navController.navigate(route = EditGoalRoute(route.activeUserPublicKey, id)) },
         )
     }
     composable<JournalRoute> { backStackEntry ->

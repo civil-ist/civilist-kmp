@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import mobi.giza.compose.ui.theme.breakpoint
+import mobi.giza.compose.ui.theme.listPaneWidthFor
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -108,7 +112,11 @@ fun GoalScreen(
     onEditGoal: () -> Unit,
     onDeleted: () -> Unit,
     onNavigateBack: (() -> Unit)?,
+    /** False inside a pane beside the goals list, which is itself the second pane (Phase 7). */
+    allowPanes: Boolean = true,
 ) {
+    // From Expanded up the grid is the whole grid with the chosen block beside it (Phase 7).
+    val paneWidth = if (allowPanes) listPaneWidthFor(MaterialTheme.breakpoint) else null
     val viewModel: GoalViewModel = viewModel(key = "goal-$goalId", factory = GoalViewModel.factory(repository, goalId))
     LaunchedEffect(goalId) { viewModel.initiate() }
     val state by viewModel.state.collectAsState()
@@ -140,7 +148,7 @@ fun GoalScreen(
                 },
                 actions = {
                     val chart = state.chart ?: return@TopAppBar
-                    if (state.view == GoalView.GRID) {
+                    if (state.view == GoalView.GRID && paneWidth == null) {
                         IconButton(onClick = { viewModel.showWholeGrid(!state.wholeGrid) }) {
                             Icon(
                                 if (state.wholeGrid) Icons.Default.GridView else Icons.Default.Apps,
@@ -173,7 +181,8 @@ fun GoalScreen(
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                 )
                 GoalPageState.LOADED -> state.chart?.let { chart ->
-                    Column(modifier = Modifier.fillMaxSize().padding(padding).readableContent()) {
+                    val wideGrid = paneWidth != null && state.view == GoalView.GRID
+                    Column(modifier = Modifier.fillMaxSize().padding(padding).let { if (wideGrid) it else it.readableContent() }) {
                         ViewToggle(
                             view = state.view,
                             onView = viewModel::setView,
@@ -193,6 +202,17 @@ fun GoalScreen(
                                 onTogglePillar = viewModel::togglePillar,
                                 onEdit = { target -> editing = target },
                                 header = { ListHeader(state, chart, onEditGoal) },
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        } else if (paneWidth != null) {
+                            GoalWidePage(
+                                state = state,
+                                chart = chart,
+                                paneWidth = paneWidth,
+                                onWholeCell = { cell -> onCell(state.copy(wholeGrid = true), cell, viewModel, onEditGoal) { editing = it } },
+                                onBlockCell = { cell -> onCell(state.copy(wholeGrid = false), cell, viewModel, onEditGoal) { editing = it } },
+                                onEditGoal = onEditGoal,
+                                onBackToGoal = { viewModel.goTo(null) },
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                             )
                         } else {
@@ -309,6 +329,51 @@ private fun GoalGridPage(
         }
         if (state.showsRoutineHint) {
             Text(stringResource(Res.string.routine_hint, state.routines), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/**
+ * The grid in a wide window (Phase 7): all 81 cells on the left, where a tap chooses a block, and
+ * the chosen block on the right at a size to read and edit.
+ */
+@Composable
+private fun GoalWidePage(
+    state: GoalUIState,
+    chart: Ow64Chart,
+    paneWidth: androidx.compose.ui.unit.Dp,
+    onWholeCell: (Ow64Cell) -> Unit,
+    onBlockCell: (Ow64Cell) -> Unit,
+    onEditGoal: () -> Unit,
+    onBackToGoal: () -> Unit,
+    modifier: Modifier,
+) {
+    val selected = state.pillar?.let { CellTarget.Pillar(it) }
+    Row(modifier = modifier.padding(horizontal = MaterialTheme.spacing.screenMargin)) {
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+        ) {
+            GoalHeader(state, chart, onEditGoal)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gaps = MaterialTheme.spacing.space25 * 8 + MaterialTheme.spacing.space50 * 2
+                val cell = maxOf(MaterialTheme.spacing.space600, (maxWidth - gaps) / 9)
+                WholeGridView(chart, CellHandlers(onCell = onWholeCell, onLongCell = {}), selected, cell)
+            }
+        }
+        Spacer(modifier = Modifier.width(MaterialTheme.spacing.paneGap))
+        Column(
+            modifier = Modifier.width(paneWidth).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+        ) {
+            Text(stringResource(Res.string.grid_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            BlockView(chart, state.pillar?.let { Ow64Grid.blockOf(it) } ?: Ow64Grid.MIDDLE, CellHandlers(onCell = onBlockCell, onLongCell = {}), null)
+            if (state.pillar != null) {
+                TextButton(onClick = onBackToGoal) { Text(stringResource(Res.string.grid_back_to_goal)) }
+            }
+            if (state.showsRoutineHint) {
+                Text(stringResource(Res.string.routine_hint, state.routines), style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

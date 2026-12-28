@@ -1,6 +1,13 @@
 package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import ist.civil.app.resources.goals_pick_one
+import mobi.giza.compose.ui.theme.breakpoint
+import mobi.giza.compose.ui.theme.listPaneWidthFor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,7 +89,13 @@ fun GoalsScreen(
     onOpenToday: () -> Unit,
     onOpenJournal: () -> Unit,
     onOpenTodayEntry: () -> Unit,
+    onEditGoal: (String) -> Unit,
 ) {
+    // From Expanded up the list keeps a fixed width and the chosen goal's chart fills the rest --
+    // the focus goal until another is chosen; below, a goal is a route (Phase 7).
+    val listPaneWidth = listPaneWidthFor(MaterialTheme.breakpoint)
+    var selectedGoalId by rememberSaveable { mutableStateOf<String?>(null) }
+    val openGoal: (String) -> Unit = { id -> if (listPaneWidth != null) selectedGoalId = id else onOpenGoal(id) }
     val viewModel: GoalsViewModel = viewModel(factory = GoalsViewModel.factory(repository))
     LaunchedEffect(true) { viewModel.initiate() }
     val uiState by viewModel.state.collectAsState()
@@ -131,8 +144,30 @@ fun GoalsScreen(
                         icon = Icons.Default.Flag,
                         modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                     )
+                } else if (listPaneWidth != null) {
+                    Row(modifier = Modifier.padding(padding).fillMaxSize()) {
+                        GoalList(state, actions, openGoal, onOpenToday, onOpenTodayEntry, Modifier.width(listPaneWidth).fillMaxHeight())
+                        Spacer(modifier = Modifier.width(MaterialTheme.spacing.paneGap))
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            val all = listOfNotNull(state.focus) + state.active + state.achieved + state.archived
+                            val goalId = selectedGoalId?.takeIf { id -> all.any { it.goal.id == id } } ?: state.focus?.goal?.id
+                            if (goalId == null) {
+                                EmptyState(message = stringResource(Res.string.goals_pick_one), icon = Icons.Default.Flag)
+                            } else {
+                                // The list beside it is the way back, so the pane has no back button.
+                                GoalScreen(
+                                    goalId = goalId,
+                                    repository = repository,
+                                    onEditGoal = { onEditGoal(goalId) },
+                                    onDeleted = { selectedGoalId = null },
+                                    onNavigateBack = null,
+                                    allowPanes = false,
+                                )
+                            }
+                        }
+                    }
                 } else {
-                    GoalList(state, actions, onOpenGoal, onOpenToday, onOpenTodayEntry, Modifier.fillMaxSize().padding(padding).readableContent())
+                    GoalList(state, actions, openGoal, onOpenToday, onOpenTodayEntry, Modifier.fillMaxSize().padding(padding).readableContent())
                 }
             }
         }
