@@ -27,6 +27,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.delay
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -37,7 +46,25 @@ class DatabaseGoalRepository(
     private val activeIdentity: StateFlow<Identity?>,
     private val clock: Clock = Clock.System,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
+    /**
+     * When to look at the date again. By default just after each local midnight, and at least hourly
+     * so a change of time zone or clock is noticed too. Tests pass their own, to cross midnight
+     * without waiting for it.
+     */
+    dayTicks: Flow<Unit>? = null,
 ) : GoalRepository {
+    private val dayTicks: Flow<Unit> = dayTicks ?: flow {
+        while (true) {
+            val now = clock.now()
+            val zone = timeZone()
+            val nextMidnight = now.toLocalDateTime(zone).date.plus(DatePeriod(days = 1)).atStartOfDayIn(zone)
+            delay((nextMidnight - now).coerceIn(1.seconds, 1.hours) + 1.seconds)
+            emit(Unit)
+        }
+    }
+
+    override fun observeToday(): Flow<LocalDate> =
+        merge(flowOf(Unit), dayTicks).map { today() }.distinctUntilChanged()
     private val dao get() = database.goalDao()
 
     override val ownerPubKey: HexKey? get() = activeIdentity.value?.nostrPublicKey
@@ -238,11 +265,11 @@ class DatabaseGoalRepository(
             val existing = actionAt(owner, pillar.id, position)
             val now = clock.now()
             val today = today().toString()
-            val routineSince = when {
-                draft.kind != ActionKind.ROUTINE -> existing?.routineSince
-                existing?.kind == ActionKind.ROUTINE -> existing.routineSince ?: today
-                else -> today
-            }
+            // D7: a routine made an idea or a task keeps its ticks, its days and the day it first
+            // became a routine, so making it a routine again loses nothing -- its history still
+            // counts in rates, streaks and the month sheet.
+            val routineSince = if (draft.kind == ActionKind.ROUTINE) existing?.routineSince ?: today else existing?.routineSince
+            val weekdays = if (draft.kind == ActionKind.ROUTINE) draft.weekdays else existing?.weekdays
             val action = GoalAction(
                 id = existing?.id ?: newId(),
                 ownerPubKey = owner,
@@ -252,7 +279,7 @@ class DatabaseGoalRepository(
                 kind = draft.kind,
                 dueOn = draft.dueOn?.toString().takeIf { draft.kind == ActionKind.TASK },
                 doneOn = existing?.doneOn.takeIf { draft.kind == ActionKind.TASK && existing?.kind == ActionKind.TASK },
-                weekdays = draft.weekdays.takeIf { draft.kind == ActionKind.ROUTINE },
+                weekdays = weekdays,
                 routineSince = routineSince,
                 createdAt = existing?.createdAt ?: now,
                 updatedAt = now,

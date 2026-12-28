@@ -35,6 +35,7 @@ import ist.civil.app.resources.clear_action_title
 import ist.civil.app.resources.clear_actions
 import ist.civil.app.resources.clear_body
 import ist.civil.app.resources.clear_body_simple
+import ist.civil.app.resources.clear_count_failed
 import ist.civil.app.resources.clear_pillar_title
 import ist.civil.app.resources.clear_ticks
 import ist.civil.app.resources.day_fri
@@ -118,9 +119,12 @@ fun EditCellSheet(
     places: List<Pair<Int, String?>>,
     onSave: (CellDraft) -> Unit,
     onMove: (Int) -> Unit,
-    impact: suspend () -> ClearImpact,
+    /** Null when it could not be counted: then the cell cannot be cleared (D10). */
+    impact: suspend () -> ClearImpact?,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
+    /** Why the last write failed; the draft stays as typed. */
+    error: String? = null,
     /** For a saved task: whether it is done. Null for anything else. */
     taskDone: Boolean? = null,
     onTaskDone: (Boolean) -> Unit = {},
@@ -200,6 +204,7 @@ fun EditCellSheet(
                     ActionKind.IDEA -> Unit
                 }
             }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap), verticalAlignment = Alignment.CenterVertically) {
                 if (filled) {
                     TextButton(onClick = { moving = true }) { Text(stringResource(Res.string.sheet_move)) }
@@ -252,10 +257,14 @@ fun MoveToDialog(places: List<Pair<Int, String?>>, onMove: (Int) -> Unit, onDism
 
 /** D10: clearing says what will go, in numbers, before anything does. */
 @Composable
-fun ClearDialog(isAction: Boolean, impact: suspend () -> ClearImpact, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun ClearDialog(isAction: Boolean, impact: suspend () -> ClearImpact?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     var counted by remember { mutableStateOf<ClearImpact?>(null) }
-    LaunchedEffect(Unit) { counted = impact() }
-    val body = counted?.let { c ->
+    var countFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val result = impact()
+        if (result == null) countFailed = true else counted = result
+    }
+    val body = if (countFailed) stringResource(Res.string.clear_count_failed) else counted?.let { c ->
         val actions = pluralStringResource(Res.plurals.clear_actions, c.actions, c.actions)
         val ticks = pluralStringResource(Res.plurals.clear_ticks, c.ticks, c.ticks)
         when {

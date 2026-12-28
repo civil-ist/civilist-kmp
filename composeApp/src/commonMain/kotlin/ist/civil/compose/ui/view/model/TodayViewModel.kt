@@ -46,15 +46,26 @@ class TodayViewModel(
     val state: StateFlow<TodayUIState> = _state.asStateFlow()
 
     private val day = MutableStateFlow(initialDay?.coerceAtMost(repository.today()) ?: repository.today())
+    private val today = MutableStateFlow(repository.today())
     private var watching: Job? = null
+    private var watchingToday: Job? = null
 
     fun initiate() {
+        // At midnight a sheet showing today moves to the new today; one showing an earlier day stays.
+        watchingToday?.cancel()
+        watchingToday = viewModelScope.launch {
+            repository.observeToday().collect { now ->
+                val before = today.value
+                today.value = now
+                if (day.value == before && now != before) day.value = now
+            }
+        }
         watching?.cancel()
         watching = viewModelScope.launch {
-            combine(repository.observeBook(), repository.observeJournal(), day) { book, journal, shown ->
+            combine(repository.observeBook(), repository.observeJournal(), day, today) { book, journal, shown, now ->
                 TodayUIState.Loaded(
                     sheet = sheetFor(book, shown),
-                    today = repository.today(),
+                    today = now,
                     journalWritten = journal.any { it.day == shown.toString() },
                 )
             }
@@ -114,8 +125,7 @@ class MonthSheetViewModel(private val repository: GoalRepository) : ViewModel() 
     fun initiate() {
         watching?.cancel()
         watching = viewModelScope.launch {
-            combine(repository.observeBook(), month) { book, (year, m) ->
-                val today = repository.today()
+            combine(repository.observeBook(), month, repository.observeToday()) { book, (year, m), today ->
                 MonthSheetUIState.Loaded(
                     sheet = MonthSheet.build(book.goals, book.pillars, book.actions, book.checks, year, m, today),
                     canGoForward = MonthSheet.next(year, m, today) != null,

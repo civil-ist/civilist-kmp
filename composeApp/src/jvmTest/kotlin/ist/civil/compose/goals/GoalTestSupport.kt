@@ -9,7 +9,15 @@ import androidx.room3.Room
 import ist.civil.compose.assets.AssetTestSupport
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
+import ist.civil.compose.database.model.JournalEntry
 import ist.civil.compose.database.repository.DatabaseGoalRepository
+import ist.civil.compose.repository.ClearImpact
+import ist.civil.compose.repository.GoalRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.datetime.LocalDate
 import mobi.giza.compose.identity.Identity
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -31,7 +39,9 @@ internal class GoalHarness(
     val me: Identity = AssetTestSupport.signingIdentity("goals-me")
     val other: Identity = AssetTestSupport.signingIdentity("goals-other")
     val identity = MutableStateFlow<Identity?>(me)
-    val repository = DatabaseGoalRepository(db, identity, clock, timeZone = { TimeZone.of("Africa/Johannesburg") })
+    /** Emit to make the repository look at the date again, as it does just after midnight. */
+    val dayTicks = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val repository = DatabaseGoalRepository(db, identity, clock, timeZone = { TimeZone.of("Africa/Johannesburg") }, dayTicks = dayTicks)
 
     /**
      * The view models a test makes, so tearDown can cancel their work ([ViewModelStore.clear])
@@ -60,5 +70,41 @@ internal class GoalHarness(
     override fun close() {
         viewModels.clear()
         db.close()
+    }
+}
+
+/**
+ * The real repository, failing where a test says: a journal that cannot be read, writes that throw,
+ * or a journal write held at a gate so a test can type while it is in flight.
+ */
+internal class FlakyGoalRepository(private val real: GoalRepository) : GoalRepository by real {
+    @Volatile var failJournalRead = false
+    @Volatile var failWrites = false
+    @Volatile var journalGate: CompletableDeferred<Unit>? = null
+    val journalWrites = mutableListOf<String>()
+
+    override fun observeJournal(): Flow<List<JournalEntry>> =
+        if (failJournalRead) flow { throw IllegalStateException("the entry could not be opened") } else real.observeJournal()
+
+    override suspend fun putJournal(day: LocalDate, wentWell: String, toImprove: String, tomorrow: String) {
+        journalGate?.await()
+        if (failWrites) throw IllegalStateException("the disk said no")
+        real.putJournal(day, wentWell, toImprove, tomorrow)
+        journalWrites += wentWell
+    }
+
+    override suspend fun setPillar(goalId: String, position: Int, title: String): String {
+        if (failWrites) throw IllegalStateException("the disk said no")
+        return real.setPillar(goalId, position, title)
+    }
+
+    override suspend fun setAction(goalId: String, pillarPosition: Int, position: Int, draft: CellDraft): String {
+        if (failWrites) throw IllegalStateException("the disk said no")
+        return real.setAction(goalId, pillarPosition, position, draft)
+    }
+
+    override suspend fun clearImpact(goalId: String, pillarPosition: Int, actionPosition: Int?): ClearImpact {
+        if (failWrites) throw IllegalStateException("the disk said no")
+        return real.clearImpact(goalId, pillarPosition, actionPosition)
     }
 }

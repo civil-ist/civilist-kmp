@@ -89,6 +89,25 @@ class TodayScreensJvmTest {
     }
 
     @Test
+    fun `an open sheet on today moves to the new day at midnight, one on an earlier day stays`(): Unit = runBlocking {
+        threeRoutines()
+        val onToday = h.vm { TodayViewModel(h.repository) }.also { it.initiate() }
+        val onYesterday = h.vm { TodayViewModel(h.repository, initialDay = LocalDate(2026, 12, 27)) }.also { it.initiate() }
+        onToday.loaded()
+        onYesterday.loaded()
+
+        h.advanceDays(1)
+        h.dayTicks.emit(Unit)
+
+        val moved = onToday.loaded { it.day == LocalDate(2026, 12, 29) }
+        assertEquals(LocalDate(2026, 12, 29), moved.today)
+        assertFalse(moved.canGoForward)
+        val stayed = onYesterday.loaded { it.today == LocalDate(2026, 12, 29) }
+        assertEquals(LocalDate(2026, 12, 27), stayed.day)
+        assertTrue(stayed.canGoForward)
+    }
+
+    @Test
     fun `a day that has not come is never opened`(): Unit = runBlocking {
         threeRoutines()
         val vm = h.vm { TodayViewModel(h.repository, initialDay = LocalDate(2027, 1, 5)) }.also { it.initiate() }

@@ -26,6 +26,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import ist.civil.app.resources.journal_leave_unsaved
+import ist.civil.app.resources.journal_not_saved
+import ist.civil.app.resources.journal_not_saved_body
+import ist.civil.app.resources.journal_not_saved_title
+import ist.civil.app.resources.journal_stay
+import ist.civil.app.resources.journal_too_long_body
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -150,11 +163,28 @@ private fun EntryCard(entry: JournalEntry, today: LocalDate, onOpenDay: (LocalDa
 fun JournalEntryScreen(repository: GoalRepository, day: LocalDate, onNavigateBack: () -> Unit) {
     val viewModel: JournalEntryViewModel = viewModel(key = "journal-$day", factory = JournalEntryViewModel.factory(repository, day))
     val state by viewModel.state.collectAsState()
-    val leave = { viewModel.flush(onNavigateBack) }
+    var unsaved by remember { mutableStateOf(false) }
+    // The page goes only once everything typed is written; otherwise it asks first.
+    val leave = { viewModel.flush { saved -> if (saved) onNavigateBack() else unsaved = true } }
 
     // The system's back, the edge swipe and Esc write what is typed before the page goes.
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(state = backState, isBackEnabled = state.dirty, onBackCompleted = { leave() })
+
+    // Going to the background writes too: a process killed there would lose the last keystrokes.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
+
+    if (unsaved) {
+        AlertDialog(
+            onDismissRequest = { unsaved = false },
+            title = { Text(stringResource(Res.string.journal_not_saved_title)) },
+            text = { Text(stringResource(if (state.tooLong) Res.string.journal_too_long_body else Res.string.journal_not_saved_body)) },
+            confirmButton = { TextButton(onClick = { unsaved = false }) { Text(stringResource(Res.string.journal_stay)) } },
+            dismissButton = {
+                TextButton(onClick = { unsaved = false; onNavigateBack() }) { Text(stringResource(Res.string.journal_leave_unsaved)) }
+            },
+        )
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
@@ -163,9 +193,14 @@ fun JournalEntryScreen(repository: GoalRepository, day: LocalDate, onNavigateBac
                 title = { Text(dayName(state.day, repository.today())) },
                 navigationIcon = { NavigateBackButton { leave() } },
                 actions = {
-                    if (!state.loading) {
+                    if (state.editable) {
+                        val label = when {
+                            state.saveFailed || (state.dirty && state.tooLong) -> Res.string.journal_not_saved
+                            state.dirty -> Res.string.journal_saving
+                            else -> Res.string.journal_saved
+                        }
                         Text(
-                            stringResource(if (state.dirty) Res.string.journal_saving else Res.string.journal_saved),
+                            stringResource(label),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = MaterialTheme.spacing.containerPadding),
@@ -175,9 +210,16 @@ fun JournalEntryScreen(repository: GoalRepository, day: LocalDate, onNavigateBac
             )
         },
     ) { padding ->
-        ScreenStateTransition(state.loading) { loading ->
+        ScreenStateTransition(state.loading to state.loadFailed) { (loading, failed) ->
             if (loading) {
                 LoadingDataIndicator(modifier = Modifier.fillMaxSize().padding(padding).readableContent())
+            } else if (failed) {
+                // Not a blank form: typing into one would overwrite the day's real entry.
+                ErrorState(
+                    message = stringResource(Res.string.journal_error),
+                    onRetry = viewModel::load,
+                    modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
+                )
             } else {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent()

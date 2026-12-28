@@ -18,7 +18,7 @@
 #     else says LocalOnlyKinds.ASSET_ATTESTATION, so every use can be found by name. A comment
 #     may mention it.
 #
-# Goals on a profile (docs/harada-method.md) are held to rule 1 too: nothing under goals/ imports
+# Goals on a profile (docs/harada-method.md) are held to rule 1 too: no goal file imports
 # from network/, hermes/ or bunker/. A person's goals, routines and journal are as private as their
 # register, and the code that keeps them has no way to send them.
 #
@@ -56,7 +56,29 @@ run_git_grep() {
 }
 
 imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "$K/assets") || exit $?
-goal_imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "$K/goals") || exit $?
+# Goals' own files outside goals/ too: where they are stored, the repository, and their screens and
+# view models -- the code that could grow a send path.
+GOAL_FILES=(
+    "$K/goals"
+    "$K/database/model/Goal.kt"
+    "$K/database/dao/GoalDao.kt"
+    "$K/database/crypto/EncryptedGoalDao.kt"
+    "$K/database/repository/DatabaseGoalRepository.kt"
+    "$K/repository/GoalRepository.kt"
+    "$K/ui/composable/Goal*"
+    "$K/ui/composable/EditGoalScreen.kt"
+    "$K/ui/composable/TodayScreen.kt"
+    "$K/ui/composable/MonthSheetScreen.kt"
+    "$K/ui/composable/JournalScreens.kt"
+    "$K/ui/composable/widgets/goals"
+    "$K/ui/composable/navigation/routes/GoalRoutes.kt"
+    "$K/ui/view/model/Goal*"
+    "$K/ui/view/model/EditGoalViewModel.kt"
+    "$K/ui/view/model/TodayViewModel.kt"
+    "$K/ui/view/model/JournalViewModel.kt"
+    "$K/ui/view/state/GoalsUIState.kt"
+)
+goal_imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "${GOAL_FILES[@]}") || exit $?
 
 named=$(run_git_grep --untracked -nwE 'AssetAttestation' -- "${MAIN[@]}" \
     ":!$K/assets/*" \
@@ -89,7 +111,7 @@ report() {
 
 total=0
 report "Network imports in assets/" "$imports"
-report "Network imports in goals/" "$goal_imports"
+report "Network imports in goals' files" "$goal_imports"
 report "AssetAttestation named outside the register" "$named"
 report "The attestation kind spelled outside LocalOnlyKinds" "$kind"
 

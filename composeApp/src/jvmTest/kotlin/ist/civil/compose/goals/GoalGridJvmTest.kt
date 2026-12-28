@@ -3,7 +3,13 @@ package ist.civil.compose.goals
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import ist.civil.compose.database.model.ActionKind
 import ist.civil.compose.repository.ClearImpact
@@ -135,6 +141,49 @@ class GoalGridJvmTest {
         assertEquals("2026-12-28", vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5)?.doneOn != null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!.doneOn)
         vm.setTaskDone(task.id, false)
         assertEquals(null, vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5)?.doneOn == null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!.doneOn)
+    }
+
+    @Test
+    fun `a clear that cannot be counted is not counted as nothing`() = withMain {
+        val id = h.threadChart()
+        val flaky = FlakyGoalRepository(h.repository)
+        val vm = h.vm { GoalViewModel(flaky, id) }.also { it.initiate() }
+        vm.settled { it.chart != null }
+        flaky.failWrites = true
+        assertEquals(null, vm.clearImpact(CellTarget.Pillar(Ow64Fixtures.KARMA)))
+    }
+
+    @Test
+    fun `a save that fails keeps the sheet open with what was typed`() = runDesktopComposeUiTest(360, 1000) {
+        val id = runBlocking { h.threadChart() }
+        val flaky = FlakyGoalRepository(h.repository)
+        setContent {
+            GizaTheme {
+                ProvideSnackbarHost {
+                    GoalScreen(goalId = id, repository = flaky, onEditGoal = {}, onDeleted = {}, onNavigateBack = {})
+                }
+            }
+        }
+        val karma = "Pillar 7 of 8, Karma, 4 of 8 actions"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(karma).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription(karma).performClick()
+        val empty = "Action 5 of 8 in Karma, empty"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(empty).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription(empty).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasSetTextAction()).performTextInput("Thank the umpire")
+
+        flaky.failWrites = true
+        onNodeWithText("Save").performClick()
+        val failed = "That didn’t save. What you typed is still here; try again."
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(failed).fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasSetTextAction()).assert(hasText("Thank the umpire"))
+
+        flaky.failWrites = false
+        onNodeWithText("Save").performClick()
+        val saved = "Action 5 of 8 in Karma, Thank the umpire, idea"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(saved).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(failed).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

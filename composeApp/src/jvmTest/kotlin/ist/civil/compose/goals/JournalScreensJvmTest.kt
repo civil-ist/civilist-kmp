@@ -8,6 +8,7 @@ import ist.civil.compose.ui.view.model.JournalUIState
 import ist.civil.compose.ui.view.model.JournalViewModel
 import ist.civil.compose.ui.view.state.GoalsUIState
 import kotlinx.coroutines.CompletableDeferred
+import ist.civil.compose.goals.GoalLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -66,7 +67,8 @@ class JournalScreensJvmTest {
         vm.flushed()
         assertFalse(vm.state.value.dirty)
 
-        val listed = journal.loaded { it.todayWritten }
+        // Each keystroke may save on its own: wait for the entry as it stands after both.
+        val listed = journal.loaded { it.todayWritten && it.entries.singleOrNull()?.tomorrow == "Thank the umpire" }
         assertEquals("Picked up litter after practice", listed.entries.single().wentWell)
         assertEquals("Thank the umpire", listed.entries.single().tomorrow)
 
@@ -117,6 +119,87 @@ class JournalScreensJvmTest {
 
         h.identity.value = h.other
         assertEquals(emptyList(), h.vm { JournalViewModel(h.repository) }.also { it.initiate() }.loaded().entries)
+    }
+
+    private suspend fun JournalEntryViewModel.flushResult(): Boolean {
+        val saved = CompletableDeferred<Boolean>()
+        flush { saved.complete(it) }
+        return withTimeout(10_000) { saved.await() }
+    }
+
+    @Test
+    fun `an entry that cannot be read cannot be typed over`(): Unit = runBlocking {
+        h.repository.putJournal(today, "Ran 5km", "Sleep earlier", "Thank the umpire")
+        val flaky = FlakyGoalRepository(h.repository).apply { failJournalRead = true }
+
+        val vm = h.vm { JournalEntryViewModel(flaky, today, saveDelayMillis = 0) }
+        val state = vm.ready()
+        assertTrue(state.loadFailed)
+        assertFalse(state.editable)
+        vm.update { it.copy(wentWell = "") }
+        assertFalse(vm.state.value.dirty, "a blank form took typing")
+        assertTrue(vm.flushResult(), "nothing typed, nothing to lose")
+        assertEquals("Ran 5km", h.repository.observeJournal().first().single().wentWell)
+
+        flaky.failJournalRead = false
+        vm.load()
+        assertEquals("Ran 5km", withTimeout(10_000) { vm.state.first { !it.loading && !it.loadFailed } }.wentWell)
+    }
+
+    @Test
+    fun `a failed write keeps the text, and leaving waits for a real save`(): Unit = runBlocking {
+        val flaky = FlakyGoalRepository(h.repository)
+        val vm = h.vm { JournalEntryViewModel(flaky, today, saveDelayMillis = 60_000) }
+        vm.ready()
+        flaky.failWrites = true
+        vm.update { it.copy(wentWell = "Picked up litter") }
+
+        assertFalse(vm.flushResult())
+        assertTrue(vm.state.value.dirty)
+        assertTrue(vm.state.value.saveFailed)
+        assertEquals("Picked up litter", vm.state.value.wentWell)
+        assertEquals(emptyList(), h.repository.observeJournal().first())
+
+        flaky.failWrites = false
+        assertTrue(vm.flushResult())
+        assertFalse(vm.state.value.saveFailed)
+        assertEquals("Picked up litter", h.repository.observeJournal().first().single().wentWell)
+    }
+
+    @Test
+    fun `text over the limit is not saved, and leaving says so`(): Unit = runBlocking {
+        val vm = h.vm { JournalEntryViewModel(h.repository, today, saveDelayMillis = 60_000) }
+        vm.ready()
+        vm.update { it.copy(toImprove = "x".repeat(GoalLimits.TEXT + 1)) }
+        assertFalse(vm.flushResult())
+        assertTrue(vm.state.value.dirty)
+    }
+
+    @Test
+    fun `typing during a write in flight is written before leaving`(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val flaky = FlakyGoalRepository(h.repository).apply { journalGate = gate }
+        val vm = h.vm { JournalEntryViewModel(flaky, today, saveDelayMillis = 60_000) }
+        vm.ready()
+        vm.update { it.copy(wentWell = "Ran") }
+
+        val saved = CompletableDeferred<Boolean>()
+        vm.flush { saved.complete(it) }
+        // The first write is held at the gate; type more, then let it through.
+        vm.update { it.copy(wentWell = "Ran 5km") }
+        gate.complete(Unit)
+
+        assertTrue(withTimeout(10_000) { saved.await() })
+        assertEquals("Ran 5km", h.repository.observeJournal().first().single().wentWell)
+        assertFalse(vm.state.value.dirty)
+    }
+
+    @Test
+    fun `clearing every prompt removes the day's entry`(): Unit = runBlocking {
+        h.repository.putJournal(today, "Ran", "", "")
+        assertEquals(1, h.repository.observeJournal().first().size)
+        h.repository.putJournal(today, "  ", "", "")
+        assertEquals(emptyList(), h.repository.observeJournal().first())
     }
 
     @Test

@@ -117,6 +117,30 @@ class DatabaseGoalRepositoryJvmTest {
     }
 
     @Test
+    fun `a routine made an idea and a routine again keeps its days, its start and its history`(): Unit = runBlocking {
+        val id = h.threadChart()
+        val mwf = Weekdays.bit(kotlinx.datetime.DayOfWeek.MONDAY) or Weekdays.bit(kotlinx.datetime.DayOfWeek.WEDNESDAY) or
+            Weekdays.bit(kotlinx.datetime.DayOfWeek.FRIDAY)
+        val routine = repo.setAction(id, Ow64Fixtures.KARMA, 2, CellDraft(text = "Be positive", kind = ActionKind.ROUTINE, weekdays = mwf))
+        repo.tick(routine, LocalDate(2026, 12, 28), checked = true) // Monday
+
+        h.advanceDays(2) // Wednesday 30
+        repo.setAction(id, Ow64Fixtures.KARMA, 2, CellDraft(text = "Be positive", kind = ActionKind.IDEA))
+        val dormant = repo.book().actions.single { it.id == routine }
+        assertEquals(mwf, dormant.weekdays, "the days are kept while it is an idea")
+        assertEquals("2026-12-28", dormant.routineSince)
+
+        h.advanceDays(2) // Friday 1 January
+        repo.setAction(id, Ow64Fixtures.KARMA, 2, CellDraft(text = "Be positive", kind = ActionKind.ROUTINE, weekdays = mwf))
+        val back = repo.book().actions.single { it.id == routine }
+        assertEquals("2026-12-28", back.routineSince, "its start is not reset")
+        assertTrue(RoutineSchedule.isDue(back, LocalDate(2026, 12, 28)), "the Monday it was ticked still counts")
+        val month = MonthSheet.build(repo.book().goals, repo.book().pillars, repo.book().actions, repo.book().checks, 2026, kotlinx.datetime.Month.DECEMBER, repo.today())
+        assertEquals(SheetMark.TICK, month.rows.single { it.action.id == routine }.marks[27])
+        assertEquals(1, RoutineStats.rate(back, repo.book().tickedDays(routine), repo.today(), RoutineStats.MONTH).done)
+    }
+
+    @Test
     fun `a task is marked done today and undone`(): Unit = runBlocking {
         val id = h.threadChart()
         val task = repo.setAction(id, Ow64Fixtures.KARMA, 4, CellDraft(text = "Thank the groundstaff", kind = ActionKind.TASK, dueOn = LocalDate(2026, 12, 30)))

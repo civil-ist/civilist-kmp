@@ -100,4 +100,7 @@ interface GoalRepository {
 
     /** Today, as the repository's clock and zone see it. */
     fun today(): LocalDate
+
+    /** Today, now and again each time the date changes, so an open screen notices midnight. */
+    fun observeToday(): Flow<LocalDate>
 }

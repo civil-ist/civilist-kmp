@@ -16,6 +16,7 @@ import ist.civil.compose.goals.Weekdays
 import ist.civil.compose.repository.ClearImpact
 import ist.civil.compose.repository.GoalRepository
 import ist.civil.compose.ui.view.state.GoalCard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -130,7 +131,7 @@ class GoalViewModel(
         if (view == GoalView.LIST) current.pillar?.let { p -> setOpen(current.openPillars + p) }
         _state.update { it.copy(view = view, wholeGrid = false) }
         saved[KEY_WHOLE] = false
-        viewModelScope.launch { runCatching { repository.setView(view) } }
+        viewModelScope.launch { attempt { repository.setView(view) } }
     }
 
     /** Opens or closes [pillar] in the list; the pillar opened last is the place the grid zooms to. */
@@ -200,32 +201,35 @@ class GoalViewModel(
     /** Saves the sheet; [onDone] hears whether it was written. */
     fun save(target: CellTarget, draft: CellDraft, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            val ok = runCatching {
+            val ok = attempt {
                 when (target) {
                     is CellTarget.Pillar -> repository.setPillar(goalId, target.position, draft.text)
                     is CellTarget.Action -> repository.setAction(goalId, target.pillarPosition, target.position, draft)
                 }
-            }.isSuccess
+            } != null
             onDone(ok)
         }
     }
 
-    /** What clearing [target] would take, for D10's dialog. */
-    suspend fun clearImpact(target: CellTarget): ClearImpact = runCatching {
+    /**
+     * What clearing [target] would take, for D10's dialog; null when it could not be counted, so the
+     * dialog never understates what a clear would delete.
+     */
+    suspend fun clearImpact(target: CellTarget): ClearImpact? = attempt {
         when (target) {
             is CellTarget.Pillar -> repository.clearImpact(goalId, target.position)
             is CellTarget.Action -> repository.clearImpact(goalId, target.pillarPosition, target.position)
         }
-    }.getOrDefault(ClearImpact(0, 0))
+    }
 
     fun clear(target: CellTarget, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            val ok = runCatching {
+            val ok = attempt {
                 when (target) {
                     is CellTarget.Pillar -> repository.clearPillar(goalId, target.position)
                     is CellTarget.Action -> repository.clearAction(goalId, target.pillarPosition, target.position)
                 }
-            }.getOrDefault(false)
+            } ?: false
             onDone(ok)
         }
     }
@@ -233,12 +237,12 @@ class GoalViewModel(
     /** Swaps [target] with the place [to] beside it: another pillar place, or another action place in its pillar. */
     fun move(target: CellTarget, to: Int, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            val ok = runCatching {
+            val ok = attempt {
                 when (target) {
                     is CellTarget.Pillar -> repository.swapPillars(goalId, target.position, to)
                     is CellTarget.Action -> repository.swapActions(goalId, target.pillarPosition, target.position, to)
                 }
-            }.isSuccess
+            } != null
             if (ok && target is CellTarget.Pillar) {
                 val s = _state.value
                 if (s.pillar == target.position) setPlace(to)
@@ -251,12 +255,21 @@ class GoalViewModel(
         }
     }
 
-    fun setTaskDone(actionId: String, done: Boolean) {
-        viewModelScope.launch { runCatching { repository.setTaskDone(actionId, done) } }
+    fun setTaskDone(actionId: String, done: Boolean, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(attempt { repository.setTaskDone(actionId, done) } == true) }
     }
 
     private fun launchWrite(block: suspend () -> Unit) {
-        viewModelScope.launch { runCatching { block() } }
+        viewModelScope.launch { attempt { block() } }
+    }
+
+    /** [block]'s result, or null if it failed. Cancellation is never mistaken for a failure. */
+    private inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     fun makeFocus() = launchWrite { repository.makeFocus(goalId) }
@@ -267,9 +280,9 @@ class GoalViewModel(
 
     fun restore() = launchWrite { repository.restore(goalId) }
 
+    /** Deletes the goal; [onDone] runs only once it is gone. */
     fun delete(onDone: () -> Unit) = viewModelScope.launch {
-        runCatching { repository.deleteGoal(goalId) }
-        onDone()
+        if (attempt { repository.deleteGoal(goalId) } == true) onDone()
     }
 
     companion object {

@@ -36,8 +36,7 @@ class GoalsViewModel(private val repository: GoalRepository) : ViewModel() {
         watching?.cancel()
         _state.value = GoalsUIState.Loading
         watching = viewModelScope.launch {
-            combine(repository.observeBook(), repository.observeJournal()) { book, journal ->
-                val today = repository.today()
+            combine(repository.observeBook(), repository.observeJournal(), repository.observeToday()) { book, journal, today ->
                 build(book, today, journalWritten = journal.any { it.day == today.toString() })
             }
                 .catch { _state.value = GoalsUIState.Error(it.message) }

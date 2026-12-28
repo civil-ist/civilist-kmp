@@ -241,8 +241,16 @@ class EncryptedGoalDao internal constructor(
     suspend fun getJournalEntry(owner: HexKey, day: String): JournalEntry? =
         delegate.getJournalEntry(owner, day)?.let { GoalSecretCodec.decrypt(cipher(), it) }
 
-    /** Writes the day's entry: the existing one for its day if there is one, else [entry] as new. */
+    /**
+     * Writes the day's entry: the existing one for its day if there is one, else [entry] as new. An
+     * entry with all three prompts empty is no entry, so it deletes the day's row rather than
+     * leaving the day reading as written.
+     */
     suspend fun putJournalEntry(entry: JournalEntry, at: Instant) = write(entry.ownerPubKey) {
+        if (entry.wentWell == null && entry.toImprove == null && entry.tomorrow == null) {
+            delegate.deleteJournalEntry(entry.ownerPubKey, entry.day)
+            return@write
+        }
         val existing = delegate.getJournalEntry(entry.ownerPubKey, entry.day)
         val row = existing?.let { entry.copy(id = it.id, createdAt = it.createdAt) } ?: entry
         val sealed = GoalSecretCodec.encrypt(holder.requireCipher(), row)

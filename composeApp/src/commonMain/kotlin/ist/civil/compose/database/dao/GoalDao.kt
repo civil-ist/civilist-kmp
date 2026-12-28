@@ -176,6 +176,9 @@ internal interface GoalDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertJournalEntry(entry: JournalEntry)
 
+    @Query("DELETE FROM JournalEntry WHERE ownerPubKey = :owner AND day = :day")
+    suspend fun deleteJournalEntry(owner: HexKey, day: String): Int
+
     @Query(
         """
         UPDATE JournalEntry SET wentWell = :wentWell, toImprove = :toImprove, tomorrow = :tomorrow, updatedAt = :at

@@ -84,6 +84,9 @@ import ist.civil.app.resources.grid_block
 import ist.civil.app.resources.grid_help
 import ist.civil.app.resources.grid_whole
 import ist.civil.app.resources.routine_hint
+import ist.civil.app.resources.sheet_not_cleared
+import ist.civil.app.resources.sheet_not_moved
+import ist.civil.app.resources.sheet_not_saved
 import ist.civil.app.resources.swap_cancel
 import ist.civil.app.resources.swap_hint
 import ist.civil.compose.goals.Ow64Cell
@@ -138,6 +141,11 @@ fun GoalScreen(
     LaunchedEffect(goalId) { viewModel.initiate() }
     val state by viewModel.state.collectAsState()
     var editing by remember { mutableStateOf<CellTarget?>(null) }
+    var sheetError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(editing) { sheetError = null }
+    val notSaved = stringResource(Res.string.sheet_not_saved)
+    val notMoved = stringResource(Res.string.sheet_not_moved)
+    val notCleared = stringResource(Res.string.sheet_not_cleared)
     var swapFrom by remember { mutableStateOf<CellTarget?>(null) }
 
     val clipboard = LocalClipboardManager.current
@@ -278,23 +286,26 @@ fun GoalScreen(
 
     editing?.let { target ->
         val chart = state.chart ?: return@let
+        // The sheet closes only when its write succeeds; a failure keeps it, and its draft, open.
         EditCellSheet(
             target = target,
             initial = viewModel.draftFor(target),
             filled = viewModel.isFilled(target),
             places = placesFor(chart, target),
-            onSave = { draft -> viewModel.save(target, draft); editing = null },
-            onMove = { to -> viewModel.move(target, to); editing = null },
+            onSave = { draft -> viewModel.save(target, draft) { ok -> if (ok) editing = null else sheetError = notSaved } },
+            onMove = { to -> viewModel.move(target, to) { ok -> if (ok) editing = null else sheetError = notMoved } },
             impact = { viewModel.clearImpact(target) },
-            onClear = { viewModel.clear(target); editing = null },
+            onClear = { viewModel.clear(target) { ok -> if (ok) editing = null else sheetError = notCleared } },
             onDismiss = { editing = null },
+            error = sheetError,
             taskDone = (target as? CellTarget.Action)
                 ?.let { chart.actionAt(it.pillarPosition, it.position) }
                 ?.takeIf { it.kind == ActionKind.TASK }
                 ?.let { it.doneOn != null },
             onTaskDone = { done ->
-                (target as? CellTarget.Action)?.let { chart.actionAt(it.pillarPosition, it.position) }?.let { viewModel.setTaskDone(it.id, done) }
-                editing = null
+                (target as? CellTarget.Action)?.let { chart.actionAt(it.pillarPosition, it.position) }?.let { action ->
+                    viewModel.setTaskDone(action.id, done) { ok -> if (ok) editing = null else sheetError = notSaved }
+                }
             },
         )
     }
