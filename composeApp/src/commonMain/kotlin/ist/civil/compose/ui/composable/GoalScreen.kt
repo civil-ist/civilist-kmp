@@ -16,6 +16,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import ist.civil.app.resources.export_with_kind
+import ist.civil.app.resources.goal_by_date
+import ist.civil.app.resources.goal_copied
+import ist.civil.app.resources.goal_copy_text
+import ist.civil.app.resources.goal_page_measure
+import ist.civil.app.resources.goal_page_why
+import ist.civil.app.resources.kind_routine
+import ist.civil.app.resources.kind_task
+import ist.civil.app.resources.kind_task_done
+import ist.civil.compose.goals.GoalTextWords
+import ist.civil.compose.goals.asText
+import mobi.giza.compose.ui.composable.ClipboardExpiry
+import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SegmentedButton
@@ -123,6 +139,10 @@ fun GoalScreen(
     var editing by remember { mutableStateOf<CellTarget?>(null) }
     var swapFrom by remember { mutableStateOf<CellTarget?>(null) }
 
+    val clipboard = LocalClipboardManager.current
+    val notify = rememberNotifier(rememberCoroutineScope())
+    val copied = stringResource(Res.string.goal_copied)
+
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backState,
@@ -156,8 +176,19 @@ fun GoalScreen(
                             )
                         }
                     }
+                    val text = chart.outline().asText(goalTextWords())
                     GoalMenu(chart.goal.id, chart.goal.status, chart.goal.isFocus, actions) { dismiss ->
                         DropdownMenuItem(text = { Text(stringResource(Res.string.goal_edit)) }, onClick = { dismiss(); onEditGoal() })
+                        // Phase 8: by hand, to the clipboard, cleared after a minute. Nothing is sent.
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.goal_copy_text)) },
+                            onClick = {
+                                dismiss()
+                                clipboard.setText(AnnotatedString(text))
+                                notify(copied)
+                                ClipboardExpiry.clearLater(clipboard, text)
+                            },
+                        )
                         if (state.view == GoalView.LIST) {
                             DropdownMenuItem(text = { Text(stringResource(Res.string.expand_all)) }, onClick = { dismiss(); viewModel.expandAll() })
                             DropdownMenuItem(text = { Text(stringResource(Res.string.collapse_all)) }, onClick = { dismiss(); viewModel.collapseAll() })
@@ -444,4 +475,26 @@ private fun SwapBanner(chart: Ow64Chart, from: CellTarget, onCancel: () -> Unit)
         Text(stringResource(Res.string.swap_hint, name), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         TextButton(onClick = onCancel) { Text(stringResource(Res.string.swap_cancel)) }
     }
+}
+
+/** The catalogue's words for a goal as text (Phase 8). */
+@Composable
+private fun goalTextWords(): GoalTextWords {
+    val why = stringResource(Res.string.goal_page_why, "\u0000")
+    val measure = stringResource(Res.string.goal_page_measure, "\u0000")
+    val serves = stringResource(Res.string.goal_page_serves, "\u0000")
+    val obstacles = stringResource(Res.string.goal_page_obstacles, "\u0000")
+    val byDate = stringResource(Res.string.goal_by_date, "\u0000")
+    val withKind = stringResource(Res.string.export_with_kind, "\u0000", "\u0001")
+    return GoalTextWords(
+        why = { why.replace("\u0000", it) },
+        measure = { measure.replace("\u0000", it) },
+        serves = { serves.replace("\u0000", it) },
+        obstacles = { obstacles.replace("\u0000", it) },
+        byDate = { byDate.replace("\u0000", it) },
+        withKind = { title, kind -> withKind.replace("\u0000", title).replace("\u0001", kind) },
+        task = stringResource(Res.string.kind_task),
+        taskDone = stringResource(Res.string.kind_task_done),
+        routine = stringResource(Res.string.kind_routine),
+    )
 }
