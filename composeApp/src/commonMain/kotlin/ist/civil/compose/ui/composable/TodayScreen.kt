@@ -51,6 +51,7 @@ import ist.civil.app.resources.today_yesterday
 import ist.civil.compose.goals.SheetRoutine
 import ist.civil.compose.goals.SheetTask
 import ist.civil.compose.repository.GoalRepository
+import ist.civil.compose.ui.composable.widgets.goals.JournalChip
 import ist.civil.compose.ui.view.model.TodayUIState
 import ist.civil.compose.ui.view.model.TodayViewModel
 import kotlinx.datetime.DatePeriod
@@ -76,8 +77,8 @@ fun TodayScreen(
     repository: GoalRepository,
     initialDay: LocalDate?,
     onOpenMonth: () -> Unit,
+    onOpenJournal: (LocalDate) -> Unit,
     onNavigateBack: () -> Unit,
-    belowSheet: @Composable (TodayUIState.Loaded) -> Unit = {},
 ) {
     val viewModel: TodayViewModel = viewModel(key = "today-$initialDay", factory = TodayViewModel.factory(repository, initialDay))
     LaunchedEffect(true) { viewModel.initiate() }
@@ -142,7 +143,12 @@ fun TodayScreen(
                             TaskRow(task, onDone = { viewModel.setTaskDone(task.action.id, it) })
                         }
                     }
-                    item(key = "below") { belowSheet(state) }
+                    item(key = "journal") {
+                        // The day's journal entry closes the day (Phase 6).
+                        Row(modifier = Modifier.padding(top = MaterialTheme.spacing.itemGap)) {
+                            JournalChip(state.journalWritten, onOpen = { onOpenJournal(state.day) })
+                        }
+                    }
                 }
             }
         }

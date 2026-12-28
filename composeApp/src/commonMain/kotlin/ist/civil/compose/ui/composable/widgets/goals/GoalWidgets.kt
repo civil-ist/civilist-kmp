@@ -61,6 +61,8 @@ import ist.civil.app.resources.goal_restore
 import ist.civil.app.resources.goal_week_rate
 import ist.civil.app.resources.goals_section_hide
 import ist.civil.app.resources.goals_section_show
+import ist.civil.app.resources.journal_write_today
+import ist.civil.app.resources.journal_written
 import ist.civil.compose.database.model.GoalStatus
 import ist.civil.compose.ui.view.state.GoalCard
 import kotlin.time.Instant
@@ -231,4 +233,13 @@ fun GoalDateField(label: String, date: LocalDate?, enabled: Boolean, onDate: (Lo
             DatePicker(state = pickerState)
         }
     }
+}
+
+/** *Write today's entry* or *Journal written* (Phase 6): opens the day's entry. */
+@Composable
+fun JournalChip(written: Boolean, onOpen: () -> Unit) {
+    AssistChip(
+        onClick = onOpen,
+        label = { Text(stringResource(if (written) Res.string.journal_written else Res.string.journal_write_today)) },
+    )
 }

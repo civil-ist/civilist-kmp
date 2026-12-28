@@ -180,4 +180,21 @@
     <string name="month_oct">October</string>
     <string name="month_nov">November</string>
     <string name="month_dec">December</string>
+    <!-- The journal (Phase 6) -->
+    <string name="journal">Journal</string>
+    <string name="journal_write_today">Write today’s entry</string>
+    <string name="journal_written">Journal written</string>
+    <string name="journal_write_day">Write this day’s entry</string>
+    <string name="journal_open_day">Open this day’s entry</string>
+    <string name="journal_empty">Nothing written yet. A few lines a day is enough.</string>
+    <string name="journal_error">The journal could not be read.</string>
+    <string name="journal_went_well">What went well</string>
+    <string name="journal_went_well_help">Start here: what went right builds confidence.</string>
+    <string name="journal_to_improve">What to improve</string>
+    <string name="journal_tomorrow">Plan for tomorrow</string>
+    <string name="journal_routines_that_day">%1$d of %2$d routines done that day</string>
+    <string name="journal_saved">Saved</string>
+    <string name="journal_saving">Saving…</string>
+    <string name="journal_entry_line">%1$s: %2$s</string>
+    <string name="journal_entry_untitled">%1$s</string>
 </resources>

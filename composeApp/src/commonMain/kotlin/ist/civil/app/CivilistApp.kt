@@ -25,6 +25,8 @@ import ist.civil.compose.ui.composable.CategoriesScreen
 import ist.civil.compose.ui.composable.EditAssetScreen
 import ist.civil.compose.ui.composable.EditGoalScreen
 import ist.civil.compose.ui.composable.GoalScreen
+import ist.civil.compose.ui.composable.JournalEntryScreen
+import ist.civil.compose.ui.composable.JournalScreen
 import ist.civil.compose.ui.composable.MonthSheetScreen
 import ist.civil.compose.ui.composable.TodayScreen
 import ist.civil.compose.ui.composable.GoalsScreen
@@ -36,6 +38,8 @@ import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditGoalRoute
 import ist.civil.compose.ui.composable.navigation.routes.GoalRoute
+import ist.civil.compose.ui.composable.navigation.routes.JournalEntryRoute
+import ist.civil.compose.ui.composable.navigation.routes.JournalRoute
 import ist.civil.compose.ui.composable.navigation.routes.MonthSheetRoute
 import ist.civil.compose.ui.composable.navigation.routes.TodayRoute
 import ist.civil.compose.ui.composable.navigation.routes.GoalsRoute
@@ -267,6 +271,26 @@ private fun NavGraphBuilder.goalDestinations(
             onNavigateToRoute = { next -> navController.navigate(route = next) },
             onNavigateBack = { navController.popBackStack() },
             onOpenToday = { navController.navigate(route = TodayRoute(route.activeUserPublicKey)) },
+            onOpenJournal = { navController.navigate(route = JournalRoute(route.activeUserPublicKey)) },
+            onOpenTodayEntry = {
+                navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, assets.goalRepository.today().toString()))
+            },
+        )
+    }
+    composable<JournalRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<JournalRoute>()
+        JournalScreen(
+            repository = assets.goalRepository,
+            onOpenDay = { day -> navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, day.toString())) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<JournalEntryRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<JournalEntryRoute>()
+        JournalEntryScreen(
+            repository = assets.goalRepository,
+            day = runCatching { kotlinx.datetime.LocalDate.parse(route.day) }.getOrElse { assets.goalRepository.today() },
+            onNavigateBack = { navController.popBackStack() },
         )
     }
     composable<TodayRoute> { backStackEntry ->
@@ -275,6 +299,7 @@ private fun NavGraphBuilder.goalDestinations(
             repository = assets.goalRepository,
             initialDay = route.day?.let { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() },
             onOpenMonth = { navController.navigate(route = MonthSheetRoute(route.activeUserPublicKey)) },
+            onOpenJournal = { day -> navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, day.toString())) },
             onNavigateBack = { navController.popBackStack() },
         )
     }

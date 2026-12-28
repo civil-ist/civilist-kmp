@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material3.IconButton
+import ist.civil.app.resources.journal
+import ist.civil.compose.ui.composable.widgets.goals.JournalChip
 import androidx.compose.material3.Card
 import androidx.compose.ui.Alignment
 import ist.civil.app.resources.today_open
@@ -76,7 +80,8 @@ fun GoalsScreen(
     onNavigateToRoute: (Route) -> Unit,
     onNavigateBack: () -> Unit,
     onOpenToday: () -> Unit,
-    topBarActions: @Composable () -> Unit = {},
+    onOpenJournal: () -> Unit,
+    onOpenTodayEntry: () -> Unit,
 ) {
     val viewModel: GoalsViewModel = viewModel(factory = GoalsViewModel.factory(repository))
     LaunchedEffect(true) { viewModel.initiate() }
@@ -95,7 +100,11 @@ fun GoalsScreen(
             TopAppBar(
                 title = { Text(stringResource(Res.string.goals)) },
                 navigationIcon = { NavigateBackButton(onNavigateBack) },
-                actions = { topBarActions() },
+                actions = {
+                    IconButton(onClick = onOpenJournal) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = stringResource(Res.string.journal))
+                    }
+                },
             )
         },
         floatingActionButton = {
@@ -123,7 +132,7 @@ fun GoalsScreen(
                         modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                     )
                 } else {
-                    GoalList(state, actions, onOpenGoal, onOpenToday, Modifier.fillMaxSize().padding(padding).readableContent())
+                    GoalList(state, actions, onOpenGoal, onOpenToday, onOpenTodayEntry, Modifier.fillMaxSize().padding(padding).readableContent())
                 }
             }
         }
@@ -136,6 +145,7 @@ private fun GoalList(
     actions: GoalActions,
     onOpenGoal: (String) -> Unit,
     onOpenToday: () -> Unit,
+    onOpenTodayEntry: () -> Unit,
     modifier: Modifier,
 ) {
     var achievedOpen by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +158,7 @@ private fun GoalList(
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
     ) {
         if (state.todayTotal > 0) {
-            item(key = "today") { TodayCard(state, onOpenToday) }
+            item(key = "today") { TodayCard(state, onOpenToday, onOpenTodayEntry) }
         }
         state.focus?.let { focus -> item(key = focus.goal.id) { GoalCardView(focus, actions, onOpen = { onOpenGoal(focus.goal.id) }) } }
         if (state.active.isNotEmpty()) {
@@ -174,7 +184,7 @@ private fun LazyListScope.cards(cards: List<GoalCard>, actions: GoalActions, onO
 
 /** Today's routines at the top of the list (Phase 5): how many are done, opening the check sheet. */
 @Composable
-private fun TodayCard(state: GoalsUIState.Loaded, onOpenToday: () -> Unit) {
+private fun TodayCard(state: GoalsUIState.Loaded, onOpenToday: () -> Unit, onOpenTodayEntry: () -> Unit) {
     Card(onClick = onOpenToday, modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
@@ -186,6 +196,7 @@ private fun TodayCard(state: GoalsUIState.Loaded, onOpenToday: () -> Unit) {
                 Text(stringResource(Res.string.today_open), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(Res.string.today_summary, state.todayDone, state.todayTotal), style = MaterialTheme.typography.bodyMedium)
             }
+            JournalChip(state.journalWritten, onOpenTodayEntry)
         }
     }
 }
