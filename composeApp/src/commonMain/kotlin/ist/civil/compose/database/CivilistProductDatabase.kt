@@ -1,5 +1,6 @@
 package ist.civil.compose.database
 
+import androidx.room3.AutoMigration
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.ConstructedBy
 import androidx.room3.Database
@@ -11,13 +12,21 @@ import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.converters.GizaConverters
 import ist.civil.compose.database.crypto.EncryptedAssetDao
+import ist.civil.compose.database.crypto.EncryptedGoalDao
 import ist.civil.compose.database.crypto.ProductDatabaseSecretCipherHolder
 import ist.civil.compose.database.dao.AssetDao
+import ist.civil.compose.database.dao.GoalDao
 import ist.civil.compose.database.model.Asset
 import ist.civil.compose.database.model.AssetAttestation
 import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
+import ist.civil.compose.database.model.Goal
+import ist.civil.compose.database.model.GoalAction
+import ist.civil.compose.database.model.GoalPillar
+import ist.civil.compose.database.model.JournalEntry
+import ist.civil.compose.database.model.ProductSetting
+import ist.civil.compose.database.model.RoutineCheck
 import ist.civil.compose.database.model.ProductMaintenanceState
 import mobi.giza.compose.security.DatabaseSecretKeyException
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -51,7 +60,8 @@ internal class ActiveProductWriteFence(
 }
 
 /**
- * Room database dedicated to civil.ist-only product features (starting with the Asset Register).
+ * Room database dedicated to civil.ist-only product features: the register of assets
+ * (docs/asset-management.md, v1) and goals on a profile (docs/harada-method.md, v2).
  *
  * Kept separate from [GizaDatabase] so upstream protocol schema versions stay 1:1 and never
  * collide with civil.ist product tables across syncs.
@@ -64,8 +74,18 @@ internal class ActiveProductWriteFence(
         AssetLabel::class,
         AssetLabelRelation::class,
         ProductMaintenanceState::class,
+        Goal::class,
+        GoalPillar::class,
+        GoalAction::class,
+        RoutineCheck::class,
+        JournalEntry::class,
+        ProductSetting::class,
     ],
-    version = 1,
+    version = 2,
+    autoMigrations = [
+        // Goals on a profile: six new tables, nothing about the register changes.
+        AutoMigration(from = 1, to = 2),
+    ],
 )
 @ConstructedBy(CivilistProductDatabaseConstructor::class)
 @ColumnTypeConverters(GizaConverters::class)
@@ -92,6 +112,15 @@ abstract class CivilistProductDatabase : RoomDatabase() {
 
     /** A person's register of assets, sealed at rest (docs/asset-management.md). */
     fun assetDao(): AssetDao = encryptedAssetDao
+
+    internal abstract fun rawGoalDao(): GoalDao
+
+    private val encryptedGoalDao: EncryptedGoalDao by lazy {
+        EncryptedGoalDao(this, rawGoalDao(), secretCipherHolder)
+    }
+
+    /** A person's goals, their grids, ticks, journal and settings, sealed at rest (docs/harada-method.md). */
+    fun goalDao(): EncryptedGoalDao = encryptedGoalDao
 
     internal var beforeWriteTransactionHookForTest: (suspend () -> Unit)? = null
     internal var beforeWriteCommitHookForTest: (suspend () -> Unit)? = null
@@ -321,6 +350,13 @@ abstract class CivilistProductDatabase : RoomDatabase() {
         raw.deleteAllAssets(owner)
         raw.deleteAllCategories(owner)
         raw.deleteAllLabels(owner)
+        val goals = rawGoalDao()
+        goals.deleteAllChecks(owner)
+        goals.deleteAllActions(owner)
+        goals.deleteAllPillars(owner)
+        goals.deleteAllGoals(owner)
+        goals.deleteAllJournal(owner)
+        goals.deleteAllSettings(owner)
     }
 
     private suspend fun readPendingWalScrub(transactor: Transactor): Boolean {
