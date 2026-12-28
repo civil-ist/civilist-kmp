@@ -31,6 +31,9 @@ class MonthSheetTest {
         assertEquals(SheetMark.TICK, marks[27], "Monday 28, today")
         assertEquals(SheetMark.FUTURE, marks[28])
         assertEquals(1, sheet.rows.single().streak, "today, and Wednesday 23 before it was missed")
+        assertEquals(27, sheet.todayIndex, "the sheet opens on the 28th's column")
+        assertEquals(null, MonthSheet.build(listOf(Ow64Fixtures.goal()), Ow64Fixtures.pillars(), gym, checks, 2026, Month.NOVEMBER, today).todayIndex)
+        assertEquals(30, MonthSheet.build(listOf(Ow64Fixtures.goal()), Ow64Fixtures.pillars(), gym, checks, 2026, Month.DECEMBER, LocalDate(2026, 12, 31)).todayIndex)
     }
 
     @Test

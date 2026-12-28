@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -148,6 +149,13 @@ fun MonthSheetScreen(repository: GoalRepository, onNavigateBack: () -> Unit) {
 private fun SheetTable(sheet: MonthSheet) {
     val cell = MaterialTheme.spacing.space400
     val nameWidth = MaterialTheme.spacing.space900 * 2
+    // Open on today, a few days in from the left edge, rather than on the 1st.
+    val daysScroll = rememberScrollState()
+    val todayIndex = sheet.todayIndex
+    val cellPx = with(LocalDensity.current) { cell.roundToPx() }
+    LaunchedEffect(sheet.year, sheet.month) {
+        daysScroll.scrollTo(if (todayIndex == null) 0 else ((todayIndex - 3).coerceAtLeast(0)) * cellPx)
+    }
     Row {
         // The names, pinned.
         Column(modifier = Modifier.width(nameWidth)) {
@@ -163,7 +171,7 @@ private fun SheetTable(sheet: MonthSheet) {
             }
         }
         // The days, the rate and the streak, scrolling sideways.
-        Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        Column(modifier = Modifier.horizontalScroll(daysScroll)) {
             Row(modifier = Modifier.clearAndSetSemantics { }) {
                 (1..sheet.days).forEach { d ->
                     Text(d.toString(), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, modifier = Modifier.size(cell))

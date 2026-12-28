@@ -45,6 +45,7 @@ class GoalListJvmTest {
         try {
             runBlocking { block() }
         } finally {
+            h.viewModels.clear()
             Dispatchers.resetMain()
         }
     }
@@ -61,12 +62,12 @@ class GoalListJvmTest {
     @Test
     fun `the list is remembered for the profile, after the page is rebuilt, and for it only`() = withMain {
         val id = h.threadChart()
-        val first = GoalViewModel(h.repository, id).also { it.initiate() }
+        val first = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         first.settled { it.chart != null }
         first.setView(GoalView.LIST)
         first.settled { it.view == GoalView.LIST }
 
-        val rebuilt = GoalViewModel(h.repository, id).also { it.initiate() }
+        val rebuilt = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         assertEquals(GoalView.LIST, rebuilt.settled { it.view == GoalView.LIST }.view)
         assertEquals(emptySet(), rebuilt.state.value.openPillars, "pillars start closed (D19)")
 
@@ -77,7 +78,7 @@ class GoalListJvmTest {
     @Test
     fun `opening karma shows its four actions and four empty slots, in order`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         val state = vm.settled { it.chart != null }
         vm.setView(GoalView.LIST)
         vm.togglePillar(Ow64Fixtures.KARMA)
@@ -96,7 +97,7 @@ class GoalListJvmTest {
     @Test
     fun `the grid's block becomes the list's open pillar, and back`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         vm.settled { it.chart != null }
         vm.goTo(Ow64Fixtures.KARMA)
         vm.setView(GoalView.LIST)
@@ -110,7 +111,7 @@ class GoalListJvmTest {
     @Test
     fun `an edit and a move in the list show in the grid`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         vm.settled { it.chart != null }
         vm.setView(GoalView.LIST)
 
@@ -122,6 +123,22 @@ class GoalListJvmTest {
         assertEquals("Stay positive", cells.single { it.position == 2 }.action?.title)
         assertEquals("Respect umpires", cells.single { it.position == 7 }.action?.title)
         assertEquals(null, cells.single { it.position == 0 }.action)
+    }
+
+    @Test
+    fun `back leaves the list at once, and steps out of a block in the grid first`() = withMain {
+        val id = h.threadChart()
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
+        vm.settled { it.chart != null }
+        vm.goTo(Ow64Fixtures.KARMA)
+        assertTrue(vm.state.value.backStepsOut)
+
+        // The device run found back swallowed here: a place was set, so the handler was on, but
+        // the list has nothing to step out of.
+        vm.setView(GoalView.LIST)
+        assertEquals(Ow64Fixtures.KARMA, vm.state.value.pillar)
+        assertEquals(false, vm.state.value.backStepsOut)
+        assertEquals(false, vm.stepOut())
     }
 
     @Test

@@ -48,6 +48,12 @@ data class GoalUIState(
     val openPillars: Set<Int> = emptySet(),
 ) {
     val showsRoutineHint: Boolean get() = routines > GoalLimits.ROUTINE_HINT
+
+    /**
+     * Whether back has somewhere to step out to before it leaves the page: a zoomed block or the
+     * whole grid. The list has neither, so there back always leaves.
+     */
+    val backStepsOut: Boolean get() = view == GoalView.GRID && (wholeGrid || pillar != null)
 }
 
 /**
@@ -159,7 +165,7 @@ class GoalViewModel(
     /** Back steps out of a block or the whole grid before it leaves the page; true when it did. */
     fun stepOut(): Boolean {
         val s = _state.value
-        if (s.view == GoalView.LIST) return false
+        if (!s.backStepsOut) return false
         return when {
             s.wholeGrid -> { showWholeGrid(false); true }
             s.pillar != null -> { goTo(null); true }

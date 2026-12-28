@@ -60,7 +60,7 @@ Four things the thread says that the plan takes as requirements:
 | 7 | `5a714502` | `ForgetGoalsJvmTest` 1/1 through the library's forget path, `GoalPaneJvmTest` 5/5 at 1200 and 400 wide |
 | 8 | `85de7517` | `GoalTextTest` 1/1 |
 | 9 | not done | O3: needs a giza-kmp seam for a host's scheduled notification first |
-| 10 | not done | **No device run**: Android, desktop and iOS are not checked. Every screen is checked through its view model on a real database, and the grid, list and panes in compositions |
+| 10 | part | **Android, a moto g 5G (2024), on 2026-12-29**: updating an existing debug install (product database v1 to v2), adding a goal with every prompt, pillars, ideas and routines, the grid, whole grid and list, ticking today, the month sheet, a journal entry, and all of it surviving a force-stop. It found two bugs, fixed in the next commit: system back swallowed in the list view, and the month sheet opening on the 1st. Desktop, iOS, TalkBack and a wide window are not checked |
 
 Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`. Paths
 starting `G/` are the library's, under `giza-kmp/`.
@@ -641,6 +641,12 @@ way to post its own, let alone at a time of day.
   flow instead of polling with `delay`. The journal's save delay is a constructor argument, 0 in
   tests.
 - **Strings are in `strings_goals.xml`**, beside the register's `strings.xml`.
+- **The device run found two bugs the JVM tests did not.** In the list view, system back did
+  nothing: the back handler was on whenever a pillar was the current place, but the list has nothing
+  to step out of. `GoalUIState.backStepsOut` now decides both the handler and `stepOut`. And the month
+  sheet opened on the 1st, with today off the right edge; `MonthSheet.todayIndex` now scrolls it to
+  today. Two layout nits are left: *A daily routine* wraps to two lines in the sheet's segmented
+  button at 720 px wide, and the Today card's chip squeezes its title into two lines.
 - **A task is marked done from its cell sheet as well as the check sheet.** The check sheet lists
   only tasks that are due, so a task with no due date had no way to be done.
 

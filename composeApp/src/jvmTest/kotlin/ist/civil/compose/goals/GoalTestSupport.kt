@@ -1,5 +1,10 @@
 package ist.civil.compose.goals
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.room3.Room
 import ist.civil.compose.assets.AssetTestSupport
 import ist.civil.compose.database.CivilistProductDatabase
@@ -28,6 +33,16 @@ internal class GoalHarness(
     val identity = MutableStateFlow<Identity?>(me)
     val repository = DatabaseGoalRepository(db, identity, clock, timeZone = { TimeZone.of("Africa/Johannesburg") })
 
+    /**
+     * The view models a test makes, so tearDown can cancel their work ([ViewModelStore.clear])
+     * before it resets Main: otherwise a collector still running races the reset.
+     */
+    val viewModels = ViewModelStore()
+    var madeViewModels = 0
+
+    inline fun <reified T : ViewModel> vm(noinline make: () -> T): T =
+        ViewModelProvider.create(viewModels, viewModelFactory { initializer { make() } })["vm-${madeViewModels++}", T::class]
+
     fun advanceDays(days: Int) {
         clock.now = Instant.fromEpochSeconds(clock.now.epochSeconds + days * 86_400L)
     }
@@ -42,5 +57,8 @@ internal class GoalHarness(
         return id
     }
 
-    override fun close() = db.close()
+    override fun close() {
+        viewModels.clear()
+        db.close()
+    }
 }

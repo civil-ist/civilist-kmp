@@ -41,6 +41,7 @@ class GoalScreensJvmTest {
 
     @AfterTest
     fun tearDown() {
+        h.viewModels.clear()
         Dispatchers.resetMain()
         h.close()
     }
@@ -58,13 +59,13 @@ class GoalScreensJvmTest {
 
     @Test
     fun `an empty profile says so`(): Unit = runBlocking {
-        val list = GoalsViewModel(h.repository).also { it.initiate() }
+        val list = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         assertTrue(list.loaded().isEmpty)
     }
 
     @Test
     fun `add a goal with every prompt, and it is the focus`(): Unit = runBlocking {
-        val form = EditGoalViewModel(h.repository, goalId = null)
+        val form = h.vm { EditGoalViewModel(h.repository, goalId = null) }
         assertFalse(form.state.value.canSave, "a goal with no title saved")
         form.update {
             it.copy(
@@ -78,7 +79,7 @@ class GoalScreensJvmTest {
         }
         val id = assertNotNull(form.saveAndWait())
 
-        val list = GoalsViewModel(h.repository).also { it.initiate() }
+        val list = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         val focus = assertNotNull(list.loaded { it.focus != null }.focus)
         assertEquals(id, focus.goal.id)
         assertEquals("The team, and the kids who watch", focus.goal.serves)
@@ -90,13 +91,13 @@ class GoalScreensJvmTest {
     @Test
     fun `editing loads the goal and saves the change`(): Unit = runBlocking {
         val id = h.repository.createGoal(GoalDraft(title = "Run a marathon"))
-        val form = EditGoalViewModel(h.repository, goalId = id)
+        val form = h.vm { EditGoalViewModel(h.repository, goalId = id) }
         form.state.await { !it.loading }
         assertEquals("Run a marathon", form.state.value.draft.title)
         form.update { it.copy(title = "Run a marathon under four hours", targetDate = LocalDate(2026, 1, 1)) }
         assertEquals(id, form.saveAndWait())
 
-        val list = GoalsViewModel(h.repository).also { it.initiate() }
+        val list = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         val focus = list.loaded { it.focus?.goal?.title == "Run a marathon under four hours" }.focus!!
         assertTrue(focus.overdue)
     }
@@ -105,7 +106,7 @@ class GoalScreensJvmTest {
     fun `a second goal does not take the focus, make focus moves it, achieving passes it on`(): Unit = runBlocking {
         val first = h.repository.createGoal(GoalDraft(title = "Run a marathon"))
         val second = h.repository.createGoal(GoalDraft(title = "Learn isiXhosa"))
-        val list = GoalsViewModel(h.repository).also { it.initiate() }
+        val list = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         assertEquals(first, list.loaded().focus?.goal?.id)
         assertEquals(listOf(second), list.loaded().active.map { it.goal.id })
 
@@ -129,7 +130,7 @@ class GoalScreensJvmTest {
 
     @Test
     fun `an edit of a goal that has gone says so`(): Unit = runBlocking {
-        val form = EditGoalViewModel(h.repository, goalId = "gone")
+        val form = h.vm { EditGoalViewModel(h.repository, goalId = "gone") }
         val state: EditGoalUIState = form.state.await { !it.loading }
         assertTrue(state.missing)
     }

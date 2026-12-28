@@ -147,7 +147,8 @@ fun GoalScreen(
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backState,
-        isBackEnabled = state.wholeGrid || state.pillar != null || swapFrom != null,
+        // Only while there is a block or a swap to step out of: otherwise the gesture is the page's.
+        isBackEnabled = state.backStepsOut || swapFrom != null,
         onBackCompleted = { if (swapFrom != null) swapFrom = null else viewModel.stepOut() },
     )
 

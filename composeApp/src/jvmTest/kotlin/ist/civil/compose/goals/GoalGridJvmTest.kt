@@ -43,6 +43,7 @@ class GoalGridJvmTest {
         return try {
             runBlocking { block() }
         } finally {
+            h.viewModels.clear()
             Dispatchers.resetMain()
         }
     }
@@ -62,7 +63,7 @@ class GoalGridJvmTest {
     @Test
     fun `filling a pillar's actions shows on it in the centre block`() = withMain {
         val id = h.repository.createGoal(GoalDraft(title = "#1 pick, 8 teams"))
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         assertTrue(vm.saveAndWait(CellTarget.Pillar(Ow64Fixtures.KARMA), CellDraft(text = "Karma")))
         assertTrue(vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 0), CellDraft(text = "Respect umpires")))
         assertEquals(1, karmaInCentre(vm.settled { s -> s.chart?.allActions()?.size == 1 }).filledActions)
@@ -74,7 +75,7 @@ class GoalGridJvmTest {
     @Test
     fun `a Mon Wed Fri routine is on Monday's sheet and not Tuesday's`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         val mwf = Weekdays.bit(DayOfWeek.MONDAY) or Weekdays.bit(DayOfWeek.WEDNESDAY) or Weekdays.bit(DayOfWeek.FRIDAY)
         vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 2), CellDraft(text = "Be positive", kind = ActionKind.ROUTINE, weekdays = mwf))
         vm.settled { s -> s.routines == 1 }
@@ -90,7 +91,7 @@ class GoalGridJvmTest {
     fun `clearing a pillar with five actions says five, then clears them`() = withMain {
         val id = h.threadChart()
         h.repository.setAction(id, Ow64Fixtures.KARMA, 4, CellDraft(text = "Thank the groundstaff"))
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         vm.settled { it.chart != null }
         assertEquals(ClearImpact(actions = 5, ticks = 0), vm.clearImpact(CellTarget.Pillar(Ow64Fixtures.KARMA)))
 
@@ -104,7 +105,7 @@ class GoalGridJvmTest {
     @Test
     fun `zooming in and stepping out, and moving a pillar keeps the person with it`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         vm.settled { it.chart != null }
         vm.goTo(Ow64Fixtures.KARMA)
         assertEquals(Ow64Fixtures.KARMA, vm.state.value.pillar)
@@ -126,7 +127,7 @@ class GoalGridJvmTest {
     @Test
     fun `a task with no due date is marked done from its cell`() = withMain {
         val id = h.threadChart()
-        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        val vm = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
         vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 5), CellDraft(text = "Write to the coach", kind = ActionKind.TASK))
         val task = vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5) != null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!
 

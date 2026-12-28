@@ -35,12 +35,13 @@ class JournalScreensJvmTest {
 
     @AfterTest
     fun tearDown() {
+        h.viewModels.clear()
         Dispatchers.resetMain()
         h.close()
     }
 
     /** An entry view model that writes as soon as the typing stops: no wall clock to wait on. */
-    private fun entry(day: LocalDate = today) = JournalEntryViewModel(h.repository, day, saveDelayMillis = 0)
+    private fun entry(day: LocalDate = today) = h.vm { JournalEntryViewModel(h.repository, day, saveDelayMillis = 0) }
 
     private suspend fun JournalEntryViewModel.ready(): JournalEntryUIState = withTimeout(10_000) { state.first { !it.loading } }
 
@@ -55,7 +56,7 @@ class JournalScreensJvmTest {
 
     @Test
     fun `write today's entry and see it listed, with the goals list saying so`(): Unit = runBlocking {
-        val journal = JournalViewModel(h.repository).also { it.initiate() }
+        val journal = h.vm { JournalViewModel(h.repository) }.also { it.initiate() }
         assertFalse(journal.loaded().todayWritten)
 
         val vm = entry()
@@ -70,7 +71,7 @@ class JournalScreensJvmTest {
         assertEquals("Thank the umpire", listed.entries.single().tomorrow)
 
         h.threadChart()
-        val goals = GoalsViewModel(h.repository).also { it.initiate() }
+        val goals = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         assertTrue((withTimeout(10_000) { goals.state.first { it is GoalsUIState.Loaded } } as GoalsUIState.Loaded).journalWritten)
     }
 
@@ -86,7 +87,7 @@ class JournalScreensJvmTest {
         again.update { it.copy(wentWell = "Ran 5km", toImprove = "Sleep earlier") }
         again.flushed()
 
-        val entries = JournalViewModel(h.repository).also { it.initiate() }.loaded { it.entries.singleOrNull()?.wentWell == "Ran 5km" }.entries
+        val entries = h.vm { JournalViewModel(h.repository) }.also { it.initiate() }.loaded { it.entries.singleOrNull()?.wentWell == "Ran 5km" }.entries
         assertEquals(1, entries.size)
         assertEquals("Sleep earlier", entries.single().toImprove)
     }
@@ -112,10 +113,10 @@ class JournalScreensJvmTest {
         vm.flushed()
         h.repository.deleteGoal(id)
 
-        assertEquals("Showed respect to the umpire", JournalViewModel(h.repository).also { it.initiate() }.loaded().entries.single().wentWell)
+        assertEquals("Showed respect to the umpire", h.vm { JournalViewModel(h.repository) }.also { it.initiate() }.loaded().entries.single().wentWell)
 
         h.identity.value = h.other
-        assertEquals(emptyList(), JournalViewModel(h.repository).also { it.initiate() }.loaded().entries)
+        assertEquals(emptyList(), h.vm { JournalViewModel(h.repository) }.also { it.initiate() }.loaded().entries)
     }
 
     @Test

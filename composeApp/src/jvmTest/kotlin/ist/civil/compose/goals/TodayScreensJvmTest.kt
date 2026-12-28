@@ -36,6 +36,7 @@ class TodayScreensJvmTest {
 
     @AfterTest
     fun tearDown() {
+        h.viewModels.clear()
         Dispatchers.resetMain()
         h.close()
     }
@@ -54,7 +55,7 @@ class TodayScreensJvmTest {
     @Test
     fun `tick two of three, cross midnight, go back and untick one`(): Unit = runBlocking {
         val routines = threeRoutines()
-        val today = TodayViewModel(h.repository).also { it.initiate() }
+        val today = h.vm { TodayViewModel(h.repository) }.also { it.initiate() }
         val first = today.loaded()
         assertEquals(3, first.sheet.total)
         assertFalse(first.canGoForward, "today is as far forward as the sheet goes")
@@ -64,12 +65,12 @@ class TodayScreensJvmTest {
         assertEquals(2, today.loaded { it.sheet.done == 2 }.sheet.done)
 
         // The goals list says so too.
-        val list = GoalsViewModel(h.repository).also { it.initiate() }
+        val list = h.vm { GoalsViewModel(h.repository) }.also { it.initiate() }
         val summary = withTimeout(10_000) { list.state.first { it is GoalsUIState.Loaded && it.todayDone == 2 } } as GoalsUIState.Loaded
         assertEquals(3, summary.todayTotal)
 
         h.advanceDays(1)
-        val tomorrow = TodayViewModel(h.repository).also { it.initiate() }
+        val tomorrow = h.vm { TodayViewModel(h.repository) }.also { it.initiate() }
         val fresh = tomorrow.loaded()
         assertEquals(LocalDate(2026, 12, 29), fresh.day)
         assertEquals(0, fresh.sheet.done)
@@ -90,7 +91,7 @@ class TodayScreensJvmTest {
     @Test
     fun `a day that has not come is never opened`(): Unit = runBlocking {
         threeRoutines()
-        val vm = TodayViewModel(h.repository, initialDay = LocalDate(2027, 1, 5)).also { it.initiate() }
+        val vm = h.vm { TodayViewModel(h.repository, initialDay = LocalDate(2027, 1, 5)) }.also { it.initiate() }
         assertEquals(LocalDate(2026, 12, 28), vm.loaded().day)
     }
 
@@ -101,7 +102,7 @@ class TodayScreensJvmTest {
         h.advanceDays(1)
         h.repository.tick(routines[0], LocalDate(2026, 12, 29), true)
 
-        val month = MonthSheetViewModel(h.repository).also { it.initiate() }
+        val month = h.vm { MonthSheetViewModel(h.repository) }.also { it.initiate() }
         val sheet = (withTimeout(10_000) { month.state.first { it is MonthSheetUIState.Loaded } } as MonthSheetUIState.Loaded).sheet
         val row = sheet.rows.first { it.action.id == routines[0] }
         assertEquals(2, row.streak)

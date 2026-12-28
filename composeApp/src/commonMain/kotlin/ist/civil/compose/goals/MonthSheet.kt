@@ -38,7 +38,14 @@ data class MonthRow(
  * The month sheet (docs/harada-method.md, Phase 5): one row per routine of an active goal, focus
  * first, one column per day, and each row's 30-day rate and current streak (D12).
  */
-data class MonthSheet(val year: Int, val month: Month, val days: Int, val rows: List<MonthRow>) {
+data class MonthSheet(
+    val year: Int,
+    val month: Month,
+    val days: Int,
+    val rows: List<MonthRow>,
+    /** Today's column, 0-based, when today falls in this month; null for any other month. */
+    val todayIndex: Int? = null,
+) {
     companion object {
         fun daysIn(year: Int, month: Month): Int {
             val first = LocalDate(year, month, 1)
@@ -82,7 +89,8 @@ data class MonthSheet(val year: Int, val month: Month, val days: Int, val rows: 
                     }
                 }
             }
-            return MonthSheet(year, month, days, rows)
+            val todayIndex = if (today.year == year && today.month == month) today.day - 1 else null
+            return MonthSheet(year, month, days, rows, todayIndex)
         }
 
         /** The month before [year]-[month]. */
