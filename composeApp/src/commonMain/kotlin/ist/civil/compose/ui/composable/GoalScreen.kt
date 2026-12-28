@@ -12,6 +12,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import ist.civil.app.resources.collapse_all
+import ist.civil.app.resources.expand_all
+import ist.civil.app.resources.view_grid
+import ist.civil.app.resources.view_list
+import ist.civil.compose.goals.GoalView
+import ist.civil.compose.goals.outline
+import ist.civil.compose.ui.composable.widgets.goals.Ow64OutlineView
+import ist.civil.compose.ui.composable.widgets.goals.rowOf
+import mobi.giza.compose.ui.composable.widgets.Decorative
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -80,9 +94,10 @@ import org.jetbrains.compose.resources.stringResource
 private enum class GoalPageState { LOADING, MISSING, LOADED }
 
 /**
- * One goal's Open Window 64 (docs/harada-method.md, Phase 4a). On a phone it opens on the centre
- * block; a pillar zooms to its block; **Whole grid** shows all 81 cells. Back steps out of a block
- * or the whole grid before it leaves the page. [onNavigateBack] null is the pane beside the list
+ * One goal's Open Window 64 (docs/harada-method.md, Phases 4a and 4b), as the grid or the list. On a
+ * phone the grid opens on the centre block; a pillar zooms to its block; **Whole grid** shows all 81
+ * cells. The list opens pillars onto their actions. Back steps out of a block or the whole grid
+ * before it leaves the page. [onNavigateBack] null is the pane beside the list
  * (Phase 7), where the list is the way back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,14 +140,20 @@ fun GoalScreen(
                 },
                 actions = {
                     val chart = state.chart ?: return@TopAppBar
-                    IconButton(onClick = { viewModel.showWholeGrid(!state.wholeGrid) }) {
-                        Icon(
-                            if (state.wholeGrid) Icons.Default.GridView else Icons.Default.Apps,
-                            contentDescription = stringResource(if (state.wholeGrid) Res.string.grid_block else Res.string.grid_whole),
-                        )
+                    if (state.view == GoalView.GRID) {
+                        IconButton(onClick = { viewModel.showWholeGrid(!state.wholeGrid) }) {
+                            Icon(
+                                if (state.wholeGrid) Icons.Default.GridView else Icons.Default.Apps,
+                                contentDescription = stringResource(if (state.wholeGrid) Res.string.grid_block else Res.string.grid_whole),
+                            )
+                        }
                     }
                     GoalMenu(chart.goal.id, chart.goal.status, chart.goal.isFocus, actions) { dismiss ->
                         DropdownMenuItem(text = { Text(stringResource(Res.string.goal_edit)) }, onClick = { dismiss(); onEditGoal() })
+                        if (state.view == GoalView.LIST) {
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.expand_all)) }, onClick = { dismiss(); viewModel.expandAll() })
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.collapse_all)) }, onClick = { dismiss(); viewModel.collapseAll() })
+                        }
                     }
                 },
             )
@@ -152,26 +173,51 @@ fun GoalScreen(
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                 )
                 GoalPageState.LOADED -> state.chart?.let { chart ->
-                    GoalGridPage(
-                        state = state,
-                        chart = chart,
-                        swapFrom = swapFrom,
-                        onCell = { cell ->
-                            val from = swapFrom
-                            val to = cell.target()
-                            if (from != null) {
-                                swapFrom = null
-                                swapPosition(from, to)?.let { viewModel.move(from, it) }
-                            } else {
-                                onCell(state, cell, viewModel, onEditGoal) { editing = it }
+                    Column(modifier = Modifier.fillMaxSize().padding(padding).readableContent()) {
+                        ViewToggle(
+                            view = state.view,
+                            onView = viewModel::setView,
+                            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.screenMargin, vertical = MaterialTheme.spacing.compactPadding),
+                        )
+                        if (state.view == GoalView.LIST) {
+                            val outline = remember(chart) { chart.outline() }
+                            val listState = rememberLazyListState()
+                            // Keep the place across the toggle: the pillar the grid was in, at the top.
+                            LaunchedEffect(state.view) {
+                                state.pillar?.let { listState.scrollToItem(outline.rowOf(it, state.openPillars)) }
                             }
-                        },
-                        onLongCell = { cell -> cell.target()?.takeIf { viewModel.isFilled(it) }?.let { swapFrom = it } },
-                        onEditGoal = onEditGoal,
-                        onBackToGoal = { viewModel.goTo(null) },
-                        onCancelSwap = { swapFrom = null },
-                        modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
-                    )
+                            Ow64OutlineView(
+                                outline = outline,
+                                open = state.openPillars,
+                                listState = listState,
+                                onTogglePillar = viewModel::togglePillar,
+                                onEdit = { target -> editing = target },
+                                header = { ListHeader(state, chart, onEditGoal) },
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        } else {
+                            GoalGridPage(
+                                state = state,
+                                chart = chart,
+                                swapFrom = swapFrom,
+                                onCell = { cell ->
+                                    val from = swapFrom
+                                    val to = cell.target()
+                                    if (from != null) {
+                                        swapFrom = null
+                                        swapPosition(from, to)?.let { viewModel.move(from, it) }
+                                    } else {
+                                        onCell(state, cell, viewModel, onEditGoal) { editing = it }
+                                    }
+                                },
+                                onLongCell = { cell -> cell.target()?.takeIf { viewModel.isFilled(it) }?.let { swapFrom = it } },
+                                onEditGoal = onEditGoal,
+                                onBackToGoal = { viewModel.goTo(null) },
+                                onCancelSwap = { swapFrom = null },
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -265,6 +311,32 @@ private fun GoalGridPage(
             Text(stringResource(Res.string.routine_hint, state.routines), style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+/** Grid or list (D17): one segmented button under the app bar. */
+@Composable
+private fun ViewToggle(view: GoalView, onView: (GoalView) -> Unit, modifier: Modifier = Modifier) {
+    val options = listOf(GoalView.GRID to Res.string.view_grid, GoalView.LIST to Res.string.view_list)
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, (option, label) ->
+            SegmentedButton(
+                selected = view == option,
+                onClick = { onView(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                icon = {
+                    Icon(if (option == GoalView.GRID) Icons.Default.GridView else Icons.AutoMirrored.Filled.List, contentDescription = Decorative)
+                },
+            ) { Text(stringResource(label)) }
+        }
+    }
+}
+
+/** Above the list: the deadline, and D16's prompts where they are empty, as buttons to fill. */
+@Composable
+private fun ListHeader(state: GoalUIState, chart: Ow64Chart, onEditGoal: () -> Unit) {
+    state.card?.let { GoalDeadline(it) }
+    if (chart.goal.serves == null) TextButton(onClick = onEditGoal) { Text(stringResource(Res.string.goal_page_add_serves)) }
+    if (chart.goal.obstacles == null) TextButton(onClick = onEditGoal) { Text(stringResource(Res.string.goal_page_add_obstacles)) }
 }
 
 /** The goal, its deadline, how full the chart is, and D16's two prompts. */

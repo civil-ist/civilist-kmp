@@ -128,4 +128,19 @@
     <string name="goal_edit">Edit goal</string>
     <string name="swap_hint">Tap another cell in this block to swap with %1$s.</string>
     <string name="swap_cancel">Cancel swap</string>
+    <!-- The list, and the toggle (Phase 4b) -->
+    <string name="view_grid">Grid</string>
+    <string name="view_list">List</string>
+    <string name="expand_all">Expand all</string>
+    <string name="collapse_all">Collapse all</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
+    <string name="outline_pillar_counts">%1$d/8 · %2$s</string>
+    <plurals name="outline_routines">
+        <item quantity="one">%1$d routine</item>
+        <item quantity="other">%1$d routines</item>
+    </plurals>
+    <string name="edit_pillar">Edit pillar %1$s</string>
+    <string name="goal_page_why">Why: %1$s</string>
+    <string name="goal_page_measure">You’ll know when: %1$s</string>
 </resources>
