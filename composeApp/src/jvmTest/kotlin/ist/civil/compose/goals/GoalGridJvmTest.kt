@@ -124,6 +124,19 @@ class GoalGridJvmTest {
     }
 
     @Test
+    fun `a task with no due date is marked done from its cell`() = withMain {
+        val id = h.threadChart()
+        val vm = GoalViewModel(h.repository, id).also { it.initiate() }
+        vm.saveAndWait(CellTarget.Action(Ow64Fixtures.KARMA, 5), CellDraft(text = "Write to the coach", kind = ActionKind.TASK))
+        val task = vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5) != null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!
+
+        vm.setTaskDone(task.id, true)
+        assertEquals("2026-12-28", vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5)?.doneOn != null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!.doneOn)
+        vm.setTaskDone(task.id, false)
+        assertEquals(null, vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5)?.doneOn == null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!.doneOn)
+    }
+
+    @Test
     fun `a phone-width grid reads every cell in full and zooms to a pillar`() = runDesktopComposeUiTest(360, 900) {
         val id = runBlocking { h.threadChart() }
         setContent {

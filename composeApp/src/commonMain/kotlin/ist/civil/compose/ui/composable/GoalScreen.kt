@@ -28,6 +28,7 @@ import ist.civil.app.resources.goal_page_why
 import ist.civil.app.resources.kind_routine
 import ist.civil.app.resources.kind_task
 import ist.civil.app.resources.kind_task_done
+import ist.civil.compose.database.model.ActionKind
 import ist.civil.compose.goals.GoalTextWords
 import ist.civil.compose.goals.asText
 import mobi.giza.compose.ui.composable.ClipboardExpiry
@@ -286,6 +287,14 @@ fun GoalScreen(
             impact = { viewModel.clearImpact(target) },
             onClear = { viewModel.clear(target); editing = null },
             onDismiss = { editing = null },
+            taskDone = (target as? CellTarget.Action)
+                ?.let { chart.actionAt(it.pillarPosition, it.position) }
+                ?.takeIf { it.kind == ActionKind.TASK }
+                ?.let { it.doneOn != null },
+            onTaskDone = { done ->
+                (target as? CellTarget.Action)?.let { chart.actionAt(it.pillarPosition, it.position) }?.let { viewModel.setTaskDone(it.id, done) }
+                editing = null
+            },
         )
     }
 }

@@ -60,6 +60,8 @@ import ist.civil.app.resources.sheet_clear
 import ist.civil.app.resources.sheet_days
 import ist.civil.app.resources.sheet_due
 import ist.civil.app.resources.sheet_idea
+import ist.civil.app.resources.sheet_mark_done
+import ist.civil.app.resources.sheet_mark_not_done
 import ist.civil.app.resources.sheet_move
 import ist.civil.app.resources.sheet_no_days
 import ist.civil.app.resources.sheet_pillar
@@ -118,6 +120,9 @@ fun EditCellSheet(
     impact: suspend () -> ClearImpact,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
+    /** For a saved task: whether it is done. Null for anything else. */
+    taskDone: Boolean? = null,
+    onTaskDone: (Boolean) -> Unit = {},
 ) {
     var draft by remember(target) { mutableStateOf(initial) }
     var moving by remember { mutableStateOf(false) }
@@ -158,12 +163,20 @@ fun EditCellSheet(
                     }
                 }
                 when (draft.kind) {
-                    ActionKind.TASK -> GoalDateField(
-                        label = stringResource(Res.string.sheet_due),
-                        date = draft.dueOn,
-                        enabled = true,
-                        onDate = { draft = draft.copy(dueOn = it) },
-                    )
+                    ActionKind.TASK -> {
+                        GoalDateField(
+                            label = stringResource(Res.string.sheet_due),
+                            date = draft.dueOn,
+                            enabled = true,
+                            onDate = { draft = draft.copy(dueOn = it) },
+                        )
+                        // A task with no due date never reaches the check sheet: it is done here.
+                        if (taskDone != null) {
+                            TextButton(onClick = { onTaskDone(!taskDone) }) {
+                                Text(stringResource(if (taskDone) Res.string.sheet_mark_not_done else Res.string.sheet_mark_done))
+                            }
+                        }
+                    }
                     ActionKind.ROUTINE -> {
                         Text(stringResource(Res.string.sheet_days), style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {

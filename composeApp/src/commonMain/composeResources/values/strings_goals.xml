@@ -202,4 +202,6 @@
     <string name="goal_copy_text">Copy as text</string>
     <string name="goal_copied">Copied. It clears from the clipboard in a minute.</string>
     <string name="export_with_kind">%1$s (%2$s)</string>
+    <string name="sheet_mark_done">Mark done</string>
+    <string name="sheet_mark_not_done">Mark not done</string>
 </resources>
