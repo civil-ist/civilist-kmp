@@ -1,6 +1,7 @@
 package ist.civil.app
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -10,22 +11,38 @@ import fr.acinq.phoenix.PhoenixGlobal
 import ist.civil.app.resources.Res
 import ist.civil.app.resources.assets
 import ist.civil.app.resources.civilist_logo
+import ist.civil.app.resources.goals
 import ist.civil.app.theme.CivilistColorSchemes
 import ist.civil.compose.assets.AssetAttestor
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
+import ist.civil.compose.database.repository.DatabaseGoalRepository
 import ist.civil.compose.managers.ProductDatabaseManager
 import ist.civil.compose.nostr.LocalOnlyKinds
 import ist.civil.compose.ui.composable.AssetScreen
 import ist.civil.compose.ui.composable.AssetsScreen
 import ist.civil.compose.ui.composable.CategoriesScreen
 import ist.civil.compose.ui.composable.EditAssetScreen
+import ist.civil.compose.ui.composable.EditGoalScreen
+import ist.civil.compose.ui.composable.GoalScreen
+import ist.civil.compose.ui.composable.JournalEntryScreen
+import ist.civil.compose.ui.composable.JournalScreen
+import ist.civil.compose.ui.composable.MonthSheetScreen
+import ist.civil.compose.ui.composable.TodayScreen
+import ist.civil.compose.ui.composable.GoalsScreen
 import ist.civil.compose.ui.composable.LabelsScreen
 import ist.civil.compose.ui.composable.VerifyAttestationScreen
 import ist.civil.compose.ui.composable.navigation.routes.AssetRoute
 import ist.civil.compose.ui.composable.navigation.routes.AssetsRoute
 import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
 import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
+import ist.civil.compose.ui.composable.navigation.routes.EditGoalRoute
+import ist.civil.compose.ui.composable.navigation.routes.GoalRoute
+import ist.civil.compose.ui.composable.navigation.routes.JournalEntryRoute
+import ist.civil.compose.ui.composable.navigation.routes.JournalRoute
+import ist.civil.compose.ui.composable.navigation.routes.MonthSheetRoute
+import ist.civil.compose.ui.composable.navigation.routes.TodayRoute
+import ist.civil.compose.ui.composable.navigation.routes.GoalsRoute
 import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
 import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
 import kotlin.concurrent.atomics.AtomicReference
@@ -49,8 +66,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * civil.ist in one process: the library's runtime, built with civil.ist's host and extensions, and
- * what civil.ist adds beside it -- the register of assets (docs/asset-management.md) in a database of
- * its own (giza-kmp's docs/giza-library.md, D4).
+ * what civil.ist adds beside it -- the register of assets (docs/asset-management.md) and goals on a
+ * profile (docs/harada-method.md), in a database of its own (giza-kmp's docs/giza-library.md, D4).
  *
  * One per process, like the runtime it holds: a background sync, a notification's action and the
  * screens all reach the same database. Each launcher builds it through [getOrCreate].
@@ -62,7 +79,10 @@ class CivilistApp private constructor(
     /** What civil.ist adds to the library's screens. */
     val ui: GizaUiExtensions = GizaUiExtensions(
         colorSchemes = CivilistColorSchemes,
-        destinations = { navController -> assetDestinations(navController, runtime, assets) },
+        destinations = { navController ->
+            assetDestinations(navController, runtime, assets)
+            goalDestinations(navController, assets)
+        },
         profileActions = CivilistProfileActions,
         qrLogo = CivilistQrLogo,
     )
@@ -107,8 +127,9 @@ class CivilistApp private constructor(
 val CivilistQrLogo: HostQrLogo = HostQrLogo(painter = { painterResource(Res.drawable.civilist_logo) })
 
 /**
- * The register of assets on the signed-in profile's screen. `requiresSigning`: the library shows it
- * only where the profile can sign on this device (docs/asset-management.md, D4).
+ * civil.ist's rows on the signed-in profile's screen. The register of assets needs a key that signs
+ * (docs/asset-management.md, D4); goals sign nothing, so every profile has them
+ * (docs/harada-method.md, D3).
  */
 val CivilistProfileActions: List<HostProfileAction> = listOf(
     HostProfileAction(
@@ -117,6 +138,13 @@ val CivilistProfileActions: List<HostProfileAction> = listOf(
         label = { stringResource(Res.string.assets) },
         requiresSigning = true,
         route = { activeUserPublicKey -> AssetsRoute(activeUserPublicKey = activeUserPublicKey) },
+    ),
+    HostProfileAction(
+        key = "goals",
+        icon = Icons.Default.Flag,
+        label = { stringResource(Res.string.goals) },
+        requiresSigning = false,
+        route = { activeUserPublicKey -> GoalsRoute(activeUserPublicKey = activeUserPublicKey) },
     ),
 )
 
@@ -151,6 +179,11 @@ class CivilistAssets(
 
     val assetRepository: DatabaseAssetRepository by lazy {
         DatabaseAssetRepository(database = productDatabase, activeIdentity = activeIdentity())
+    }
+
+    /** A profile's goals, grids, ticks and journal (docs/harada-method.md). Given nothing that sends. */
+    val goalRepository: DatabaseGoalRepository by lazy {
+        DatabaseGoalRepository(database = productDatabase, activeIdentity = activeIdentity())
     }
 
     /** Signs an asset and keeps the signature on the device. Given nothing that sends. */
@@ -219,6 +252,86 @@ private fun NavGraphBuilder.assetDestinations(
                     navController.popBackStack()
                 }
             },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+}
+
+/** Goals on a profile (docs/harada-method.md, Phases 3 to 6), in the library's graph. */
+private fun NavGraphBuilder.goalDestinations(
+    navController: NavHostController,
+    assets: CivilistAssets,
+) {
+    composable<GoalsRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<GoalsRoute>()
+        GoalsScreen(
+            activeUserPublicKey = route.activeUserPublicKey,
+            repository = assets.goalRepository,
+            onOpenGoal = { id -> navController.navigate(route = GoalRoute(route.activeUserPublicKey, id)) },
+            onNavigateToRoute = { next -> navController.navigate(route = next) },
+            onNavigateBack = { navController.popBackStack() },
+            onOpenToday = { navController.navigate(route = TodayRoute(route.activeUserPublicKey)) },
+            onOpenJournal = { navController.navigate(route = JournalRoute(route.activeUserPublicKey)) },
+            onOpenTodayEntry = {
+                navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, assets.goalRepository.today().toString()))
+            },
+            onEditGoal = { id -> navController.navigate(route = EditGoalRoute(route.activeUserPublicKey, id)) },
+        )
+    }
+    composable<JournalRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<JournalRoute>()
+        JournalScreen(
+            repository = assets.goalRepository,
+            onOpenDay = { day -> navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, day.toString())) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<JournalEntryRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<JournalEntryRoute>()
+        JournalEntryScreen(
+            repository = assets.goalRepository,
+            day = runCatching { kotlinx.datetime.LocalDate.parse(route.day) }.getOrElse { assets.goalRepository.today() },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<TodayRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<TodayRoute>()
+        TodayScreen(
+            repository = assets.goalRepository,
+            initialDay = route.day?.let { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() },
+            onOpenMonth = { navController.navigate(route = MonthSheetRoute(route.activeUserPublicKey)) },
+            onOpenJournal = { day -> navController.navigate(route = JournalEntryRoute(route.activeUserPublicKey, day.toString())) },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<MonthSheetRoute> {
+        MonthSheetScreen(repository = assets.goalRepository, onNavigateBack = { navController.popBackStack() })
+    }
+    composable<EditGoalRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<EditGoalRoute>()
+        EditGoalScreen(
+            repository = assets.goalRepository,
+            goalId = route.goalId,
+            onSaved = { id ->
+                if (route.goalId == null) {
+                    // A new goal goes straight to its empty grid: the grid is the method.
+                    navController.navigate(route = GoalRoute(route.activeUserPublicKey, id)) {
+                        popUpTo<EditGoalRoute> { inclusive = true }
+                    }
+                } else {
+                    navController.popBackStack()
+                }
+            },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+    composable<GoalRoute> { backStackEntry ->
+        val route = backStackEntry.toRoute<GoalRoute>()
+        GoalScreen(
+            goalId = route.goalId,
+            repository = assets.goalRepository,
+            onEditGoal = { navController.navigate(route = EditGoalRoute(route.activeUserPublicKey, route.goalId)) },
+            onDeleted = { navController.popBackStack() },
             onNavigateBack = { navController.popBackStack() },
         )
     }

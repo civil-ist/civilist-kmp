@@ -180,6 +180,12 @@ class CivilistProductDatabaseJvmTest {
         val auxJson = auxSchema70.readText()
         assertTrue("AssetAttestation" in productJson)
         assertFalse("AssetAttestation" in auxJson)
+        // v2 adds goals on a profile (docs/harada-method.md), still nowhere near the library's.
+        val productV2 = File(schemaRoot, "ist.civil.compose.database.CivilistProductDatabase/2.json").readText()
+        for (table in listOf("Goal", "GoalPillar", "GoalAction", "RoutineCheck", "JournalEntry", "ProductSetting")) {
+            assertTrue("\"tableName\": \"$table\"" in productV2, "v2 schema is missing $table")
+            assertFalse("\"tableName\": \"$table\"" in auxJson, "the library's schema has $table")
+        }
     }
 
     private fun productDbBytes(appDir: File): ByteArray {

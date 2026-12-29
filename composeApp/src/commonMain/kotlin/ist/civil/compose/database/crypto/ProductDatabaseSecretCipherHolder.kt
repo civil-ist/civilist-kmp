@@ -666,10 +666,17 @@ class ProductDatabaseSecretCipherHolder(
         internal const val PRODUCT_DB_APPLICATION_ID: Int = 0x43504431
         internal const val MAINTENANCE_TABLE: String = "ProductMaintenanceState"
 
+        /** Tables with an `ownerPubKey`, children before parents so no cascade is relied on. */
         private val OWNER_TABLES = listOf(
             "Asset",
             "AssetCategory",
             "AssetLabel",
+            "RoutineCheck",
+            "GoalAction",
+            "GoalPillar",
+            "Goal",
+            "JournalEntry",
+            "ProductSetting",
         )
 
         private val PRODUCT_TABLES = listOf(
@@ -678,6 +685,12 @@ class ProductDatabaseSecretCipherHolder(
             "AssetLabel",
             "AssetLabelRelation",
             "AssetAttestation",
+            "Goal",
+            "GoalPillar",
+            "GoalAction",
+            "RoutineCheck",
+            "JournalEntry",
+            "ProductSetting",
         )
     }
 }
