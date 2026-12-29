@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -30,7 +31,7 @@ sealed interface JournalUIState {
     }
 }
 
-/** The journal, newest first (docs/harada-method.md, Phase 6). */
+/** The journal, newest first (docs/harada-method.md, Phase 6); "today" moves on at midnight. */
 class JournalViewModel(private val repository: GoalRepository) : ViewModel() {
     private val _state = MutableStateFlow<JournalUIState>(JournalUIState.Loading)
     val state: StateFlow<JournalUIState> = _state.asStateFlow()
@@ -39,9 +40,9 @@ class JournalViewModel(private val repository: GoalRepository) : ViewModel() {
     fun initiate() {
         watching?.cancel()
         watching = viewModelScope.launch {
-            repository.observeJournal()
+            combine(repository.observeJournal(), repository.observeToday()) { entries, today -> JournalUIState.Loaded(today, entries) }
                 .catch { _state.value = JournalUIState.Error(it.message) }
-                .collect { _state.value = JournalUIState.Loaded(repository.today(), it) }
+                .collect { _state.value = it }
         }
     }
 
@@ -66,11 +67,16 @@ data class JournalEntryUIState(
     val dirty: Boolean = false,
     /** The last write failed; what is typed is still here. */
     val saveFailed: Boolean = false,
+    /**
+     * The profile changed under the page: what it showed was the last profile's, so it is gone and
+     * nothing is written to the profile open now until the page reads that profile's entry.
+     */
+    val profileChanged: Boolean = false,
     val routinesDone: Int = 0,
     val routinesDue: Int = 0,
 ) {
     val tooLong: Boolean get() = listOf(wentWell, toImprove, tomorrow).any { it.trim().length > GoalLimits.TEXT }
-    val editable: Boolean get() = !loading && !loadFailed
+    val editable: Boolean get() = !loading && !loadFailed && !profileChanged
 }
 
 /**
@@ -80,7 +86,8 @@ data class JournalEntryUIState(
  *
  * Nothing typed is lost to a failure. An entry that cannot be read cannot be edited, so a blank form
  * never overwrites a day's real text. Writes run one at a time, and [flush] reports whether
- * everything typed is written, so the page leaves only when it is.
+ * everything typed is written, so the page leaves only when it is. An entry is the profile's that was
+ * open when it was read: if another opens meanwhile, nothing typed is written to it.
  */
 class JournalEntryViewModel(
     private val repository: GoalRepository,
@@ -91,6 +98,9 @@ class JournalEntryViewModel(
     val state: StateFlow<JournalEntryUIState> = _state.asStateFlow()
     private var pending: Job? = null
     private val writing = Mutex()
+    /** Whose entry the page shows: the profile open when it was read. */
+    private var owner: String? = repository.ownerPubKey
+    private var leaving = false
 
     init {
         load()
@@ -98,7 +108,8 @@ class JournalEntryViewModel(
 
     /** Reads the day's entry; on failure the page says so and offers this again. */
     fun load() {
-        _state.update { it.copy(loading = true, loadFailed = false) }
+        _state.update { it.copy(loading = true, loadFailed = false, profileChanged = false) }
+        owner = repository.ownerPubKey
         viewModelScope.launch {
             val shown = _state.value.day
             val entry = try {
@@ -141,6 +152,19 @@ class JournalEntryViewModel(
     }
 
     /**
+     * Leaves once everything typed is written: [onDone] hears whether it was. A second call while
+     * one is on its way is ignored, so a double tap on back navigates once.
+     */
+    fun leave(onDone: (saved: Boolean) -> Unit) {
+        if (leaving) return
+        leaving = true
+        flush { saved ->
+            leaving = false
+            onDone(saved)
+        }
+    }
+
+    /**
      * Writes now what is typed, then tells [onDone] whether all of it is written. Edits made while a
      * write is in flight are written too before it answers. False leaves the text here, dirty.
      */
@@ -163,6 +187,13 @@ class JournalEntryViewModel(
         val s = _state.value
         if (!s.dirty) return true
         if (s.tooLong) return false
+        if (repository.ownerPubKey != owner) {
+            // Never the last profile's text into the profile open now.
+            _state.update {
+                it.copy(loadFailed = true, profileChanged = true, wentWell = "", toImprove = "", tomorrow = "", dirty = false, saveFailed = false)
+            }
+            return true
+        }
         return try {
             repository.putJournal(s.day, s.wentWell, s.toImprove, s.tomorrow)
             _state.update { now ->

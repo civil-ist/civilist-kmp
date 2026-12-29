@@ -82,6 +82,9 @@ internal class FlakyGoalRepository(private val real: GoalRepository) : GoalRepos
     @Volatile var failWrites = false
     @Volatile var journalGate: CompletableDeferred<Unit>? = null
     val journalWrites = mutableListOf<String>()
+    /** Holds a cell write in flight; [cellWrites] counts the writes that started. */
+    @Volatile var cellGate: CompletableDeferred<Unit>? = null
+    @Volatile var cellWrites = 0
 
     override fun observeJournal(): Flow<List<JournalEntry>> =
         if (failJournalRead) flow { throw IllegalStateException("the entry could not be opened") } else real.observeJournal()
@@ -99,8 +102,15 @@ internal class FlakyGoalRepository(private val real: GoalRepository) : GoalRepos
     }
 
     override suspend fun setAction(goalId: String, pillarPosition: Int, position: Int, draft: CellDraft): String {
+        cellWrites++
+        cellGate?.await()
         if (failWrites) throw IllegalStateException("the disk said no")
         return real.setAction(goalId, pillarPosition, position, draft)
+    }
+
+    override suspend fun tick(actionId: String, day: LocalDate, checked: Boolean) {
+        if (failWrites) throw IllegalStateException("the disk said no")
+        real.tick(actionId, day, checked)
     }
 
     override suspend fun clearImpact(goalId: String, pillarPosition: Int, actionPosition: Int?): ClearImpact {

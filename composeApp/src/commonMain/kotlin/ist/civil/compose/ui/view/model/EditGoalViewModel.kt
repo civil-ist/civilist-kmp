@@ -27,13 +27,18 @@ data class EditGoalUIState(
     val canSave get() = !loading && !saving && draft.canSave
 }
 
-/** The goal form (docs/harada-method.md, *Adding a goal*): a new goal when [goalId] is null. */
+/**
+ * The goal form (docs/harada-method.md, *Adding a goal*): a new goal when [goalId] is null. It saves
+ * only for the profile open when it was made.
+ */
 class EditGoalViewModel(
     private val repository: GoalRepository,
     private val goalId: String?,
 ) : ViewModel() {
     private val _state = MutableStateFlow(EditGoalUIState(loading = goalId != null, goalId = goalId, today = repository.today()))
     val state: StateFlow<EditGoalUIState> = _state.asStateFlow()
+    /** Whose goal the form is: the profile open when it was made. */
+    private val owner = repository.ownerPubKey
 
     init {
         if (goalId != null) {
@@ -66,6 +71,12 @@ class EditGoalViewModel(
     fun save(onSaved: (String?) -> Unit) {
         val current = _state.value
         if (!current.canSave) return
+        if (repository.ownerPubKey != owner) {
+            // Another profile opened under the form: what it shows is the last one's.
+            _state.update { it.copy(missing = goalId != null) }
+            onSaved(null)
+            return
+        }
         _state.update { it.copy(saving = true) }
         viewModelScope.launch {
             val id = runCatching {

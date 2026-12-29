@@ -17,6 +17,8 @@ import ist.civil.compose.ui.composable.GoalScreen
 import ist.civil.compose.ui.view.model.CellTarget
 import ist.civil.compose.ui.view.model.GoalUIState
 import ist.civil.compose.ui.view.model.GoalViewModel
+import ist.civil.compose.ui.view.model.SheetError
+import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -151,6 +153,73 @@ class GoalGridJvmTest {
         vm.settled { it.chart != null }
         flaky.failWrites = true
         assertEquals(null, vm.clearImpact(CellTarget.Pillar(Ow64Fixtures.KARMA)))
+    }
+
+    @Test
+    fun `while a save is in flight the sheet takes no edits and no second save`() = withMain {
+        val id = h.threadChart()
+        val flaky = FlakyGoalRepository(h.repository)
+        val vm = h.vm { GoalViewModel(flaky, id) }.also { it.initiate() }
+        vm.settled { it.chart != null }
+        val cell = CellTarget.Action(Ow64Fixtures.KARMA, 5)
+        vm.openSheet(cell)
+        vm.editSheet(CellDraft(text = "Thank the umpire"))
+        val gate = CompletableDeferred<Unit>().also { flaky.cellGate = it }
+
+        vm.saveSheet()
+        assertTrue(vm.state.value.sheet!!.pending)
+        vm.editSheet(CellDraft(text = "Thank the umpire twice"))
+        vm.saveSheet()
+        vm.openSheet(CellTarget.Action(Ow64Fixtures.KARMA, 6))
+        assertEquals("Thank the umpire", vm.state.value.sheet!!.draft.text, "what is being written is what the sheet shows")
+        assertEquals(cell, vm.state.value.sheet!!.target)
+
+        gate.complete(Unit)
+        withTimeout(10_000) { vm.state.first { it.sheet == null } }
+        assertEquals(1, flaky.cellWrites)
+        assertEquals("Thank the umpire", vm.settled { s -> s.chart?.actionAt(Ow64Fixtures.KARMA, 5) != null }.chart!!.actionAt(Ow64Fixtures.KARMA, 5)!!.title)
+    }
+
+    @Test
+    fun `a sheet dismissed mid-save comes back with its draft if the save fails`() = withMain {
+        val id = h.threadChart()
+        val flaky = FlakyGoalRepository(h.repository)
+        val vm = h.vm { GoalViewModel(flaky, id) }.also { it.initiate() }
+        vm.settled { it.chart != null }
+        vm.openSheet(CellTarget.Action(Ow64Fixtures.KARMA, 5))
+        vm.editSheet(CellDraft(text = "Thank the umpire"))
+        val gate = CompletableDeferred<Unit>().also { flaky.cellGate = it }
+        flaky.failWrites = true
+
+        vm.saveSheet()
+        vm.dismissSheet()
+        assertFalse(vm.state.value.sheet!!.shown)
+        gate.complete(Unit)
+        val back = withTimeout(10_000) { vm.state.first { it.sheet?.error != null } }.sheet!!
+        assertTrue(back.shown)
+        assertFalse(back.pending)
+        assertEquals(SheetError.NOT_SAVED, back.error)
+        assertEquals("Thank the umpire", back.draft.text)
+
+        vm.dismissSheet()
+        assertEquals(null, vm.state.value.sheet, "with nothing in flight, dismissing closes it")
+    }
+
+    @Test
+    fun `the open sheet and its draft survive the page being recreated`() = withMain {
+        val id = h.threadChart()
+        val saved = SavedStateHandle()
+        val first = h.vm { GoalViewModel(h.repository, id, saved) }.also { it.initiate() }
+        first.settled { it.chart != null }
+        first.openSheet(CellTarget.Action(Ow64Fixtures.KARMA, 5))
+        val mwf = Weekdays.bit(DayOfWeek.MONDAY) or Weekdays.bit(DayOfWeek.FRIDAY)
+        first.editSheet(CellDraft(text = "Stretch", kind = ActionKind.ROUTINE, weekdays = mwf))
+
+        val second = h.vm { GoalViewModel(h.repository, id, saved) }
+        val sheet = second.state.value.sheet!!
+        assertEquals(CellTarget.Action(Ow64Fixtures.KARMA, 5), sheet.target)
+        assertEquals(CellDraft(text = "Stretch", kind = ActionKind.ROUTINE, weekdays = mwf), sheet.draft)
+        assertFalse(sheet.pending)
     }
 
     @Test

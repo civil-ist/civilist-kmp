@@ -104,6 +104,7 @@ import ist.civil.compose.ui.composable.widgets.goals.target
 import ist.civil.compose.ui.view.model.CellTarget
 import ist.civil.compose.ui.view.model.GoalUIState
 import ist.civil.compose.ui.view.model.GoalViewModel
+import ist.civil.compose.ui.view.model.SheetError
 import mobi.giza.compose.ui.composable.widgets.ErrorState
 import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
@@ -140,9 +141,7 @@ fun GoalScreen(
     val viewModel: GoalViewModel = viewModel(key = "goal-$goalId", factory = GoalViewModel.factory(repository, goalId))
     LaunchedEffect(goalId) { viewModel.initiate() }
     val state by viewModel.state.collectAsState()
-    var editing by remember { mutableStateOf<CellTarget?>(null) }
-    var sheetError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(editing) { sheetError = null }
+    val edit: (CellTarget) -> Unit = viewModel::openSheet
     val notSaved = stringResource(Res.string.sheet_not_saved)
     val notMoved = stringResource(Res.string.sheet_not_moved)
     val notCleared = stringResource(Res.string.sheet_not_cleared)
@@ -241,7 +240,7 @@ fun GoalScreen(
                                 open = state.openPillars,
                                 listState = listState,
                                 onTogglePillar = viewModel::togglePillar,
-                                onEdit = { target -> editing = target },
+                                onEdit = edit,
                                 header = { ListHeader(state, chart, onEditGoal) },
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                             )
@@ -250,8 +249,8 @@ fun GoalScreen(
                                 state = state,
                                 chart = chart,
                                 paneWidth = paneWidth,
-                                onWholeCell = { cell -> onCell(state.copy(wholeGrid = true), cell, viewModel, onEditGoal) { editing = it } },
-                                onBlockCell = { cell -> onCell(state.copy(wholeGrid = false), cell, viewModel, onEditGoal) { editing = it } },
+                                onWholeCell = { cell -> onCell(state.copy(wholeGrid = true), cell, viewModel, onEditGoal, edit) },
+                                onBlockCell = { cell -> onCell(state.copy(wholeGrid = false), cell, viewModel, onEditGoal, edit) },
                                 onEditGoal = onEditGoal,
                                 onBackToGoal = { viewModel.goTo(null) },
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -268,7 +267,7 @@ fun GoalScreen(
                                         swapFrom = null
                                         swapPosition(from, to)?.let { viewModel.move(from, it) }
                                     } else {
-                                        onCell(state, cell, viewModel, onEditGoal) { editing = it }
+                                        onCell(state, cell, viewModel, onEditGoal, edit)
                                     }
                                 },
                                 onLongCell = { cell -> cell.target()?.takeIf { viewModel.isFilled(it) }?.let { swapFrom = it } },
@@ -284,29 +283,33 @@ fun GoalScreen(
         }
     }
 
-    editing?.let { target ->
+    state.sheet?.takeIf { it.shown }?.let { sheet ->
         val chart = state.chart ?: return@let
-        // The sheet closes only when its write succeeds; a failure keeps it, and its draft, open.
+        val target = sheet.target
+        // The sheet closes only when its write lands; a failure keeps it, and its draft, open.
         EditCellSheet(
             target = target,
-            initial = viewModel.draftFor(target),
+            draft = sheet.draft,
+            onDraft = viewModel::editSheet,
             filled = viewModel.isFilled(target),
             places = placesFor(chart, target),
-            onSave = { draft -> viewModel.save(target, draft) { ok -> if (ok) editing = null else sheetError = notSaved } },
-            onMove = { to -> viewModel.move(target, to) { ok -> if (ok) editing = null else sheetError = notMoved } },
+            onSave = { viewModel.saveSheet() },
+            onMove = viewModel::moveSheet,
             impact = { viewModel.clearImpact(target) },
-            onClear = { viewModel.clear(target) { ok -> if (ok) editing = null else sheetError = notCleared } },
-            onDismiss = { editing = null },
-            error = sheetError,
+            onClear = viewModel::clearSheet,
+            onDismiss = viewModel::dismissSheet,
+            error = when (sheet.error) {
+                SheetError.NOT_SAVED -> notSaved
+                SheetError.NOT_MOVED -> notMoved
+                SheetError.NOT_CLEARED -> notCleared
+                null -> null
+            },
+            pending = sheet.pending,
             taskDone = (target as? CellTarget.Action)
                 ?.let { chart.actionAt(it.pillarPosition, it.position) }
                 ?.takeIf { it.kind == ActionKind.TASK }
                 ?.let { it.doneOn != null },
-            onTaskDone = { done ->
-                (target as? CellTarget.Action)?.let { chart.actionAt(it.pillarPosition, it.position) }?.let { action ->
-                    viewModel.setTaskDone(action.id, done) { ok -> if (ok) editing = null else sheetError = notSaved }
-                }
-            },
+            onTaskDone = viewModel::setSheetTaskDone,
         )
     }
 }

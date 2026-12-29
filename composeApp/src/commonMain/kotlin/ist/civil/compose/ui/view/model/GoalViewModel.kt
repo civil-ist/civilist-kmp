@@ -22,14 +22,35 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDate
 
 /** A cell of the chart the person is editing. */
 sealed interface CellTarget {
     data class Pillar(val position: Int) : CellTarget
     data class Action(val pillarPosition: Int, val position: Int) : CellTarget
+}
+
+/** Why the cell sheet's last write did not land. */
+enum class SheetError { NOT_SAVED, NOT_MOVED, NOT_CLEARED }
+
+/**
+ * The cell sheet: the cell, what the person has typed, and whether a write of it is in flight. While
+ * one is, the sheet takes no edits and no second write, so what lands is what the person sees; a
+ * sheet dismissed meanwhile is [hidden] until it lands, and comes back with its draft if it failed.
+ */
+data class CellSheetState(
+    val target: CellTarget,
+    val draft: CellDraft,
+    val pending: Boolean = false,
+    val error: SheetError? = null,
+    val hidden: Boolean = false,
+) {
+    val shown: Boolean get() = !hidden
 }
 
 data class GoalUIState(
@@ -47,6 +68,8 @@ data class GoalUIState(
     val view: GoalView = GoalView.GRID,
     /** The list's open pillars, kept while the page is and never stored (D19). */
     val openPillars: Set<Int> = emptySet(),
+    /** The cell being edited, if any; it and its draft survive a configuration change. */
+    val sheet: CellSheetState? = null,
 ) {
     val showsRoutineHint: Boolean get() = routines > GoalLimits.ROUTINE_HINT
 
@@ -73,9 +96,13 @@ class GoalViewModel(
             pillar = saved.get<Int>(KEY_PILLAR)?.takeIf { it >= 0 },
             wholeGrid = saved.get<Boolean>(KEY_WHOLE) ?: false,
             openPillars = saved.get<IntArray>(KEY_OPEN)?.toSet() ?: emptySet(),
+            sheet = restoreSheet(saved),
         ),
     )
     val state: StateFlow<GoalUIState> = _state.asStateFlow()
+
+    /** One chart write at a time, from the sheet or a long-press swap alike. */
+    private val cellWrites = Mutex()
 
     private var watching: Job? = null
     private var watchingView: Job? = null
@@ -87,9 +114,10 @@ class GoalViewModel(
         }
         watching?.cancel()
         watching = viewModelScope.launch {
-            repository.observeBook()
+            // The date as well as the book: the deadline line and its days left move on at midnight.
+            combine(repository.observeBook(), repository.observeToday()) { book, today -> book to today }
                 .catch { _state.update { s -> s.copy(loading = false, missing = true) } }
-                .collect { book ->
+                .collect { (book, today) ->
                     val chart = book.chart(goalId)
                     _state.update { s ->
                         if (chart == null) {
@@ -99,7 +127,7 @@ class GoalViewModel(
                                 loading = false,
                                 missing = false,
                                 chart = chart,
-                                card = GoalsViewModel.card(book, goalId, repository.today()),
+                                card = GoalsViewModel.card(book, goalId, today),
                                 routines = chart.allActions().count { it.kind == ActionKind.ROUTINE },
                             )
                         }
@@ -198,17 +226,73 @@ class GoalViewModel(
         }
     }
 
-    /** Saves the sheet; [onDone] hears whether it was written. */
-    fun save(target: CellTarget, draft: CellDraft, onDone: (Boolean) -> Unit = {}) {
+    /** Opens the sheet on [target] with what is there now. Refused while a write is in flight. */
+    fun openSheet(target: CellTarget) {
+        if (_state.value.sheet?.pending == true) return
+        setSheet(CellSheetState(target, draftFor(target)))
+    }
+
+    /** What the person typed; ignored while a write of the last draft is in flight. */
+    fun editSheet(draft: CellDraft) {
+        val sheet = _state.value.sheet ?: return
+        if (sheet.pending) return
+        setSheet(sheet.copy(draft = draft))
+    }
+
+    /** Closes the sheet, or, while a write is in flight, hides it until the write lands. */
+    fun dismissSheet() {
+        val sheet = _state.value.sheet ?: return
+        setSheet(if (sheet.pending) sheet.copy(hidden = true) else null)
+    }
+
+    fun saveSheet() = runSheet(SheetError.NOT_SAVED) { writeCell(it.target, it.draft) }
+
+    fun moveSheet(to: Int) = runSheet(SheetError.NOT_MOVED) { moveCell(it.target, to) }
+
+    fun clearSheet() = runSheet(SheetError.NOT_CLEARED) { clearCell(it.target) }
+
+    /** For a saved task without a due date: done, or not, from its sheet. */
+    fun setSheetTaskDone(done: Boolean) = runSheet(SheetError.NOT_SAVED) { sheet ->
+        val target = sheet.target as? CellTarget.Action
+        val action = target?.let { _state.value.chart?.actionAt(it.pillarPosition, it.position) }
+        action != null && writeTaskDone(action.id, done)
+    }
+
+    /**
+     * Runs one write of the sheet as it stands. The sheet is pending until it lands: then it closes,
+     * or, if it failed, stays (or comes back) with its draft and [error].
+     */
+    private fun runSheet(error: SheetError, write: suspend (CellSheetState) -> Boolean) {
+        val sheet = _state.value.sheet ?: return
+        if (sheet.pending) return
+        setSheet(sheet.copy(pending = true, error = null))
         viewModelScope.launch {
-            val ok = attempt {
-                when (target) {
-                    is CellTarget.Pillar -> repository.setPillar(goalId, target.position, draft.text)
-                    is CellTarget.Action -> repository.setAction(goalId, target.pillarPosition, target.position, draft)
-                }
-            } != null
-            onDone(ok)
+            val ok = write(sheet)
+            setSheet(if (ok) null else _state.value.sheet?.copy(pending = false, error = error, hidden = false))
         }
+    }
+
+    private fun setSheet(sheet: CellSheetState?) {
+        _state.update { it.copy(sheet = sheet) }
+        saveSheetState(sheet)
+    }
+
+    private fun saveSheetState(sheet: CellSheetState?) {
+        val target = sheet?.target
+        saved[KEY_SHEET_TARGET] = when (target) {
+            null -> null
+            is CellTarget.Pillar -> intArrayOf(target.position, -1)
+            is CellTarget.Action -> intArrayOf(target.pillarPosition, target.position)
+        }
+        saved[KEY_SHEET_TEXT] = sheet?.draft?.text
+        saved[KEY_SHEET_KIND] = sheet?.draft?.kind?.name
+        saved[KEY_SHEET_DUE] = sheet?.draft?.dueOn?.toString()
+        saved[KEY_SHEET_DAYS] = sheet?.draft?.weekdays
+    }
+
+    /** Saves [draft] into [target]; [onDone] hears whether it was written. */
+    fun save(target: CellTarget, draft: CellDraft, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(writeCell(target, draft)) }
     }
 
     /**
@@ -223,40 +307,56 @@ class GoalViewModel(
     }
 
     fun clear(target: CellTarget, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            val ok = attempt {
-                when (target) {
-                    is CellTarget.Pillar -> repository.clearPillar(goalId, target.position)
-                    is CellTarget.Action -> repository.clearAction(goalId, target.pillarPosition, target.position)
-                }
-            } ?: false
-            onDone(ok)
-        }
+        viewModelScope.launch { onDone(clearCell(target)) }
     }
 
     /** Swaps [target] with the place [to] beside it: another pillar place, or another action place in its pillar. */
     fun move(target: CellTarget, to: Int, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            val ok = attempt {
-                when (target) {
-                    is CellTarget.Pillar -> repository.swapPillars(goalId, target.position, to)
-                    is CellTarget.Action -> repository.swapActions(goalId, target.pillarPosition, target.position, to)
-                }
-            } != null
-            if (ok && target is CellTarget.Pillar) {
-                val s = _state.value
-                if (s.pillar == target.position) setPlace(to)
-                // An open pillar stays open where it went; one opened there moves back.
-                val open = s.openPillars
-                val next = open.map { p -> if (p == target.position) to else if (p == to) target.position else p }.toSet()
-                if (next != open) setOpen(next)
-            }
-            onDone(ok)
-        }
+        viewModelScope.launch { onDone(moveCell(target, to)) }
     }
 
     fun setTaskDone(actionId: String, done: Boolean, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch { onDone(attempt { repository.setTaskDone(actionId, done) } == true) }
+        viewModelScope.launch { onDone(writeTaskDone(actionId, done)) }
+    }
+
+    private suspend fun writeCell(target: CellTarget, draft: CellDraft): Boolean = cellWrites.withLock {
+        attempt {
+            when (target) {
+                is CellTarget.Pillar -> repository.setPillar(goalId, target.position, draft.text)
+                is CellTarget.Action -> repository.setAction(goalId, target.pillarPosition, target.position, draft)
+            }
+        } != null
+    }
+
+    private suspend fun clearCell(target: CellTarget): Boolean = cellWrites.withLock {
+        attempt {
+            when (target) {
+                is CellTarget.Pillar -> repository.clearPillar(goalId, target.position)
+                is CellTarget.Action -> repository.clearAction(goalId, target.pillarPosition, target.position)
+            }
+        } ?: false
+    }
+
+    private suspend fun moveCell(target: CellTarget, to: Int): Boolean = cellWrites.withLock {
+        val ok = attempt {
+            when (target) {
+                is CellTarget.Pillar -> repository.swapPillars(goalId, target.position, to)
+                is CellTarget.Action -> repository.swapActions(goalId, target.pillarPosition, target.position, to)
+            }
+        } != null
+        if (ok && target is CellTarget.Pillar) {
+            val s = _state.value
+            if (s.pillar == target.position) setPlace(to)
+            // An open pillar stays open where it went; one opened there moves back.
+            val open = s.openPillars
+            val next = open.map { p -> if (p == target.position) to else if (p == to) target.position else p }.toSet()
+            if (next != open) setOpen(next)
+        }
+        ok
+    }
+
+    private suspend fun writeTaskDone(actionId: String, done: Boolean): Boolean = cellWrites.withLock {
+        attempt { repository.setTaskDone(actionId, done) } == true
     }
 
     private fun launchWrite(block: suspend () -> Unit) {
@@ -289,6 +389,24 @@ class GoalViewModel(
         private const val KEY_PILLAR = "goal.pillar"
         private const val KEY_WHOLE = "goal.whole"
         private const val KEY_OPEN = "goal.open"
+        private const val KEY_SHEET_TARGET = "goal.sheet.target"
+        private const val KEY_SHEET_TEXT = "goal.sheet.text"
+        private const val KEY_SHEET_KIND = "goal.sheet.kind"
+        private const val KEY_SHEET_DUE = "goal.sheet.due"
+        private const val KEY_SHEET_DAYS = "goal.sheet.days"
+
+        /** The sheet the person had open, as typed, after the page was recreated; never pending. */
+        private fun restoreSheet(saved: SavedStateHandle): CellSheetState? {
+            val target = saved.get<IntArray>(KEY_SHEET_TARGET)?.takeIf { it.size == 2 } ?: return null
+            val draft = CellDraft(
+                text = saved.get<String>(KEY_SHEET_TEXT).orEmpty(),
+                kind = saved.get<String>(KEY_SHEET_KIND)?.let { k -> ActionKind.entries.firstOrNull { it.name == k } } ?: ActionKind.IDEA,
+                dueOn = saved.get<String>(KEY_SHEET_DUE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                weekdays = saved.get<Int>(KEY_SHEET_DAYS) ?: Weekdays.EVERY_DAY,
+            )
+            val cell = if (target[1] < 0) CellTarget.Pillar(target[0]) else CellTarget.Action(target[0], target[1])
+            return CellSheetState(cell, draft)
+        }
 
         fun factory(repository: GoalRepository, goalId: String): ViewModelProvider.Factory = viewModelFactory {
             initializer { GoalViewModel(repository, goalId, createSavedStateHandle()) }

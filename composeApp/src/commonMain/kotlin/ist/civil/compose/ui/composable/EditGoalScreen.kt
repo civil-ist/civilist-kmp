@@ -32,6 +32,7 @@ import ist.civil.app.resources.goal_problem_title
 import ist.civil.app.resources.goal_problem_too_long
 import ist.civil.app.resources.goal_save
 import ist.civil.app.resources.goal_saved
+import ist.civil.app.resources.goal_not_saved
 import ist.civil.app.resources.goal_serves
 import ist.civil.app.resources.goal_serves_help
 import ist.civil.app.resources.goal_target_date
@@ -74,6 +75,7 @@ fun EditGoalScreen(
     val state by viewModel.state.collectAsState()
     val notify = rememberNotifier(rememberCoroutineScope())
     val saved = stringResource(Res.string.goal_saved)
+    val notSaved = stringResource(Res.string.goal_not_saved)
 
     Scaffold(
         snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
@@ -84,7 +86,7 @@ fun EditGoalScreen(
                 actions = {
                     TextButton(
                         enabled = state.canSave,
-                        onClick = { viewModel.save { id -> if (id != null) { notify(saved); onSaved(id) } } },
+                        onClick = { viewModel.save { id -> if (id != null) { notify(saved); onSaved(id) } else notify(notSaved) } },
                     ) { Text(stringResource(Res.string.goal_save)) }
                 },
             )

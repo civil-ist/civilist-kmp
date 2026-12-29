@@ -50,6 +50,7 @@ import ist.civil.app.resources.goal_problem_too_long
 import ist.civil.app.resources.journal
 import ist.civil.app.resources.journal_empty
 import ist.civil.app.resources.journal_error
+import ist.civil.app.resources.journal_profile_changed
 import ist.civil.app.resources.journal_routines_that_day
 import ist.civil.app.resources.journal_saved
 import ist.civil.app.resources.journal_saving
@@ -165,7 +166,7 @@ fun JournalEntryScreen(repository: GoalRepository, day: LocalDate, onNavigateBac
     val state by viewModel.state.collectAsState()
     var unsaved by remember { mutableStateOf(false) }
     // The page goes only once everything typed is written; otherwise it asks first.
-    val leave = { viewModel.flush { saved -> if (saved) onNavigateBack() else unsaved = true } }
+    val leave = { viewModel.leave { saved -> if (saved) onNavigateBack() else unsaved = true } }
 
     // The system's back, the edge swipe and Esc write what is typed before the page goes.
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
@@ -216,7 +217,7 @@ fun JournalEntryScreen(repository: GoalRepository, day: LocalDate, onNavigateBac
             } else if (failed) {
                 // Not a blank form: typing into one would overwrite the day's real entry.
                 ErrorState(
-                    message = stringResource(Res.string.journal_error),
+                    message = stringResource(if (state.profileChanged) Res.string.journal_profile_changed else Res.string.journal_error),
                     onRetry = viewModel::load,
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                 )

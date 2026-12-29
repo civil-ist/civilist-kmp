@@ -9,7 +9,11 @@ import ist.civil.compose.goals.MonthSheet
 import ist.civil.compose.goals.TodaySheet
 import ist.civil.compose.repository.GoalBook
 import ist.civil.compose.repository.GoalRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,11 +95,28 @@ class TodayViewModel(
 
     fun tick(actionId: String, checked: Boolean) {
         val shown = day.value
-        viewModelScope.launch { runCatching { repository.tick(actionId, shown, checked) } }
+        write { repository.tick(actionId, shown, checked) }
     }
 
-    fun setTaskDone(actionId: String, done: Boolean) {
-        viewModelScope.launch { runCatching { repository.setTaskDone(actionId, done) } }
+    fun setTaskDone(actionId: String, done: Boolean) = write { repository.setTaskDone(actionId, done) }
+
+    /**
+     * A tick that did not land: the box shows what is stored, so it springs back, and the page says
+     * so once for each.
+     */
+    private val _notSaved = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val notSaved: SharedFlow<Unit> = _notSaved.asSharedFlow()
+
+    private fun write(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _notSaved.tryEmit(Unit)
+            }
+        }
     }
 
     companion object {

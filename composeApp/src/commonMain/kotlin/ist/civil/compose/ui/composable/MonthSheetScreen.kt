@@ -153,7 +153,8 @@ private fun SheetTable(sheet: MonthSheet) {
     val daysScroll = rememberScrollState()
     val todayIndex = sheet.todayIndex
     val cellPx = with(LocalDensity.current) { cell.roundToPx() }
-    LaunchedEffect(sheet.year, sheet.month) {
+    // Today's column moves at midnight, and the sheet follows it.
+    LaunchedEffect(sheet.year, sheet.month, todayIndex) {
         daysScroll.scrollTo(if (todayIndex == null) 0 else ((todayIndex - 3).coerceAtLeast(0)) * cellPx)
     }
     Row {

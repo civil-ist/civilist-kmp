@@ -12,6 +12,7 @@
     <string name="edit_goal">Edit goal</string>
     <string name="goal_save">Save</string>
     <string name="goal_saved">Goal saved</string>
+    <string name="goal_not_saved">The goal didn’t save. What you typed is still here; try again.</string>
     <string name="goal_title">Your goal</string>
     <string name="goal_title_help">One long-term goal, meaningful and specific.</string>
     <string name="goal_problem_title">A goal needs a few words.</string>
@@ -154,6 +155,7 @@
     <string name="today_open">Today’s routines</string>
     <string name="today_empty">Nothing due. Make an action a daily routine from its goal’s chart.</string>
     <string name="today_error">Today’s routines could not be read.</string>
+    <string name="today_not_saved">That didn’t save. Try again.</string>
     <string name="today_tasks">Tasks due</string>
     <string name="today_task_due">Due %1$s</string>
     <string name="today_task_overdue">Overdue, due %1$s</string>
@@ -188,6 +190,7 @@
     <string name="journal_open_day">Open this day’s entry</string>
     <string name="journal_empty">Nothing written yet. A few lines a day is enough.</string>
     <string name="journal_error">The journal could not be read.</string>
+    <string name="journal_profile_changed">Another profile is open now, so this entry has closed. Try again to open this day for that profile.</string>
     <string name="journal_went_well">What went well</string>
     <string name="journal_went_well_help">Start here: what went right builds confidence.</string>
     <string name="journal_to_improve">What to improve</string>

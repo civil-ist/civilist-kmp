@@ -48,6 +48,9 @@ import ist.civil.app.resources.today_task_overdue
 import ist.civil.app.resources.today_tasks
 import ist.civil.app.resources.today_title
 import ist.civil.app.resources.today_yesterday
+import ist.civil.app.resources.today_not_saved
+import androidx.compose.runtime.rememberCoroutineScope
+import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import ist.civil.compose.goals.SheetRoutine
 import ist.civil.compose.goals.SheetTask
 import ist.civil.compose.repository.GoalRepository
@@ -83,6 +86,9 @@ fun TodayScreen(
     val viewModel: TodayViewModel = viewModel(key = "today-$initialDay", factory = TodayViewModel.factory(repository, initialDay))
     LaunchedEffect(true) { viewModel.initiate() }
     val uiState by viewModel.state.collectAsState()
+    val notify = rememberNotifier(rememberCoroutineScope())
+    val notSaved = stringResource(Res.string.today_not_saved)
+    LaunchedEffect(viewModel) { viewModel.notSaved.collect { notify(notSaved) } }
 
     Scaffold(
         snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },

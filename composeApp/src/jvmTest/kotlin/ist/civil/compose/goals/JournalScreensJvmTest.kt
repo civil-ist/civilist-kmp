@@ -17,7 +17,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -205,5 +207,54 @@ class JournalScreensJvmTest {
     @Test
     fun `an entry for a day to come opens today's`(): Unit = runBlocking {
         assertEquals(today, entry(LocalDate(2027, 1, 1)).ready().day)
+    }
+
+    @Test
+    fun `the journal list's today moves on at midnight`(): Unit = runBlocking {
+        h.repository.putJournal(today, "Ran", "", "")
+        val journal = h.vm { JournalViewModel(h.repository) }.also { it.initiate() }
+        assertTrue(journal.loaded().todayWritten)
+
+        h.advanceDays(1)
+        h.dayTicks.emit(Unit)
+        val next = journal.loaded { it.today == today.plus(DatePeriod(days = 1)) }
+        assertFalse(next.todayWritten, "yesterday's entry is not today's")
+    }
+
+    @Test
+    fun `a double back navigates once`(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val flaky = FlakyGoalRepository(h.repository).apply { journalGate = gate }
+        val vm = h.vm { JournalEntryViewModel(flaky, today, saveDelayMillis = 60_000) }
+        vm.ready()
+        vm.update { it.copy(wentWell = "Ran") }
+
+        var left = 0
+        val done = CompletableDeferred<Unit>()
+        vm.leave { left++; done.complete(Unit) }
+        vm.leave { left++ }
+        gate.complete(Unit)
+        withTimeout(10_000) { done.await() }
+        assertEquals(1, left)
+        assertEquals(listOf("Ran"), flaky.journalWrites)
+    }
+
+    @Test
+    fun `typing is never written to a profile that opened under the page`(): Unit = runBlocking {
+        val vm = h.vm { JournalEntryViewModel(h.repository, today, saveDelayMillis = 60_000) }
+        vm.ready()
+        vm.update { it.copy(wentWell = "Mine") }
+
+        h.identity.value = h.other
+        assertTrue(vm.flushResult(), "nothing is left to write: the text was the last profile's")
+        assertEquals(emptyList(), h.repository.observeJournal().first(), "the open profile's journal is untouched")
+        val shown = vm.state.value
+        assertTrue(shown.profileChanged)
+        assertFalse(shown.editable)
+        assertEquals("", shown.wentWell)
+
+        // Trying again opens the day for the profile open now.
+        vm.load()
+        assertTrue(vm.ready().editable)
     }
 }

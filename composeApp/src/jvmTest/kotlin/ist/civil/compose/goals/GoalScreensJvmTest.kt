@@ -6,6 +6,7 @@ import ist.civil.compose.database.model.GoalStatus
 import ist.civil.compose.ui.composable.navigation.routes.GoalsRoute
 import ist.civil.compose.ui.view.model.EditGoalUIState
 import ist.civil.compose.ui.view.model.EditGoalViewModel
+import ist.civil.compose.ui.view.model.GoalViewModel
 import ist.civil.compose.ui.view.model.GoalsViewModel
 import ist.civil.compose.ui.view.state.GoalsUIState
 import kotlin.test.AfterTest
@@ -133,6 +134,35 @@ class GoalScreensJvmTest {
         val form = h.vm { EditGoalViewModel(h.repository, goalId = "gone") }
         val state: EditGoalUIState = form.state.await { !it.loading }
         assertTrue(state.missing)
+    }
+
+    @Test
+    fun `a goal form saves nothing for a profile that opened under it`(): Unit = runBlocking {
+        val id = h.repository.createGoal(GoalDraft(title = "Run a marathon"))
+        val form = h.vm { EditGoalViewModel(h.repository, goalId = id) }
+        form.state.await { !it.loading }
+        form.update { it.copy(title = "Run two marathons") }
+
+        h.identity.value = h.other
+        assertEquals(null, form.saveAndWait())
+        assertTrue(form.state.value.missing, "the form no longer shows the last profile's goal")
+        assertEquals(emptyList(), h.repository.book().goals)
+
+        val fresh = h.vm { EditGoalViewModel(h.repository, goalId = null) }
+        h.identity.value = h.me
+        fresh.update { it.copy(title = "Learn isiXhosa") }
+        assertEquals(null, fresh.saveAndWait(), "a new goal goes to the profile the form was opened for")
+    }
+
+    @Test
+    fun `the goal page's days left move on at midnight`(): Unit = runBlocking {
+        val id = h.repository.createGoal(GoalDraft(title = "Run a marathon", targetDate = LocalDate(2027, 1, 7)))
+        val page = h.vm { GoalViewModel(h.repository, id) }.also { it.initiate() }
+        assertEquals(10, page.state.await { it.card != null }.card!!.daysLeft)
+
+        h.advanceDays(1)
+        h.dayTicks.emit(Unit)
+        assertEquals(9, page.state.await { it.card?.daysLeft == 9 }.card!!.daysLeft)
     }
 
     @Test

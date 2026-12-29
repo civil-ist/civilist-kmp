@@ -14,7 +14,7 @@ way the Harada Method works them:
    schedule. Routines due today make a check sheet. A short journal entry closes the day.
 
 **Built, Phases 0 to 8, on `CivilistProductDatabase` v2, without a feature flag**, pending the
-device run (Phase 10). Phase 9 (reminders) waits on a giza-kmp seam. After Phase 8 the whole `jvmTest` is 194/194, 81 of them goals', and
+device run (Phase 10). Phase 9 (reminders) waits on a giza-kmp seam. After the second signed review the whole `jvmTest` is 213/213, 100 of them goals', and
 `./gradlew check` is green. Drafted on 2026-12-28 against
 `93d8f1ee` (`civilist`), giza-kmp `86bd2b9f`. The owner's decisions O1 to O5 were built as this plan
 recommends them: nothing published, nothing signed, export as text by hand, no Today tab, and
@@ -113,8 +113,9 @@ needs proved. This also means read-only (npub) profiles get goals (D3).
 
 ## What a person sees
 
-From their **Profile** screen, a **Goals** row under **Assets**, for every profile (D3). Its
-supporting text is the focus goal's title, or *Set your first goal* when there is none.
+From their **Profile** screen, a **Goals** row under **Assets**, for every profile (D3). The row
+says *Goals*; giving it the focus goal's title, or *Set your first goal*, as supporting text waits
+on a library seam (giza-kmp#199; see *What the plan said*).
 
 **Goals** opens a screen with:
 
@@ -219,7 +220,7 @@ of that day's routines were done. One entry per day (D11).
 | D8 | A routine's **schedule** is every day, or a set of weekdays (`Mon…Sun` as a 7-bit mask). Nothing finer | Daily is the method. Weekdays cover *gym on Monday, Wednesday, Friday* without a recurrence engine. A rate counts only scheduled days, so a Saturday off is not a miss |
 | D9 | A tick is a **`RoutineCheck(actionId, day)`** row, its presence the tick. `day` is a `LocalDate` in the device's time zone when it was ticked, and is never rewritten. Any past day can be ticked or unticked; a future day never | A check sheet is the person's own honest record, and forgetting to tick before bed is common. Ticking tomorrow is not a record of anything. A trip across time zones does not move yesterday's ticks |
 | D10 | **Clearing never surprises.** Clearing a pillar clears its eight actions, and clearing a routine deletes its ticks, and the confirm dialog says so in numbers first: *This clears 6 actions and 41 ticks*. Deleting a goal deletes its pillars, actions and ticks, never its journal entries | Journal entries belong to the day, not the goal (D11), and outlive the goal they talk about. The rest is the goal's own structure |
-| D11 | **One journal entry per profile per day**, not per goal | The diary in the method is daily reflection on how the day went. With several goals, an entry per goal per day is a chore nobody keeps. The entry shows the day's routine count across all goals. *What went well* comes first on purpose: the thread credits the method with building confidence, and a record of what went right is how a diary does that |
+| D11 | **One journal entry per profile per day**, not per goal | The diary in the method is daily reflection on how the day went. With several goals, an entry per goal per day is a chore nobody keeps. The entry shows the day's routine count across the active goals, as the check sheet counts them. *What went well* comes first on purpose: the thread credits the method with building confidence, and a record of what went right is how a diary does that |
 | D12 | A routine's **rate** is ticks over scheduled days in a window (7 and 30 days, never before the routine was made); its **streak** is consecutive scheduled days ticked, ending at the latest scheduled day: today if it is ticked, otherwise the scheduled day before it, since today is not over. Both computed in Kotlin each time, never stored | Stored figures go stale the moment a past day is ticked (D9). One person's routines over a month are hundreds of rows |
 | D13 | **No cap on routines**, with a hint past ten: *The method suggests a handful of routines. You have 14.* | The method's point is a small set kept, not a large set dropped. A hard cap would get in the way of someone who knows what they are doing |
 | D14 | **Always on, no feature flag** (CLAUDE.md) | |
@@ -461,8 +462,8 @@ Tests only. `GoalPremiseJvmTest`:
   window never starts before `routineSince`.
 - `TodaySheet.kt`: routines due on a day across active goals, focus first, with their tick; tasks
   due on or before it and not done.
-- `GoalRepository` / `DatabaseGoalRepository`: goals (create, edit, reorder, focus, achieve,
-  archive, restore, delete); cells (set, clear, swap, change kind); ticks (tick, untick, refusing
+- `GoalRepository` / `DatabaseGoalRepository`: goals (create, edit, focus, achieve, archive,
+  restore, delete; goals keep the order they were made in, and reordering them is not built); cells (set, clear, swap, change kind); ticks (tick, untick, refusing
   a future day); journal (upsert by day). Every write takes the owner from the active identity,
   never from an argument, and runs in `withWriteTransaction`, so a forget fences it.
 - Tests: `Ow64GridTest`, on the thread's chart in `commonTest`'s `Ow64Fixtures.kt` (all 81
@@ -657,10 +658,21 @@ way to post its own, let alone at a time of day.
     background, and asks before leaving unsaved text;
   - the cell sheet stays open, with its draft and the reason, when a save, move or clear fails, and a
     clear whose count fails cannot be confirmed, rather than reporting zero;
-  - open screens follow midnight (`GoalRepository.observeToday`), and a sheet on today moves to the
-    new day;
+  - the goals list, Today and the month sheet follow midnight (`GoalRepository.observeToday`), and
+    a sheet on today moves to the new day;
   - the weekly line counts routine days, not routines; an entry with every prompt empty is deleted;
     and `asset-audit.sh` holds all of goals' files to no network import, not only `goals/`.
+- **A second signed review, at `f6a802d`, asked for one more change**, made after it with its notes:
+  - the cell sheet's draft and its write in flight live in `GoalViewModel` (`CellSheetState`): while a
+    write is in flight the sheet takes no edits and no second write, a sheet dismissed meanwhile
+    comes back with its draft if the write fails, and an open sheet survives recreation through the
+    `SavedStateHandle`. Chart writes run one at a time;
+  - the journal list and a goal's page follow midnight too;
+  - a journal entry and the goal form belong to the profile open when they were read: if another
+    opens under them, nothing typed is written to it;
+  - a double tap on back leaves an entry once; a tick on the check sheet that does not land says so;
+  - `asset-audit.sh` finds goal files by name (`*Goal*`, `*Journal*`, `Today*`, `MonthSheet*`, the
+    `goals/` trees) and fails if the goal trees or known files are missing.
 - **A task is marked done from its cell sheet as well as the check sheet.** The check sheet lists
   only tasks that are due, so a task with no due date had no way to be done.
 

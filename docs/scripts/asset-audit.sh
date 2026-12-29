@@ -18,8 +18,9 @@
 #     else says LocalOnlyKinds.ASSET_ATTESTATION, so every use can be found by name. A comment
 #     may mention it.
 #
-# Goals on a profile (docs/harada-method.md) are held to rule 1 too: no goal file imports
-# from network/, hermes/ or bunker/. A person's goals, routines and journal are as private as their
+# Goals on a profile (docs/harada-method.md) are held to rule 1 too: no goal file -- by name,
+# *Goal*, *Journal*, Today*, MonthSheet*, or under a goals/ tree -- imports from network/, hermes/
+# or bunker/. A person's goals, routines and journal are as private as their
 # register, and the code that keeps them has no way to send them.
 #
 # The fourth thing is the library's: civil.ist declares the kind local-only to giza-kmp
@@ -57,27 +58,30 @@ run_git_grep() {
 
 imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "$K/assets") || exit $?
 # Goals' own files outside goals/ too: where they are stored, the repository, and their screens and
-# view models -- the code that could grow a send path.
+# view models -- the code that could grow a send path. By name, so a goal file added later is
+# covered without editing this list: anything called *Goal*, *Journal*, Today* or MonthSheet*,
+# and the goals/ trees.
+if [[ ! -d "$K/goals" || ! -d "$K/ui/composable/widgets/goals" ]]; then
+    echo "asset-audit.sh: missing expected directory $K/goals or $K/ui/composable/widgets/goals" >&2
+    exit 2
+fi
 GOAL_FILES=(
     "$K/goals"
-    "$K/database/model/Goal.kt"
-    "$K/database/dao/GoalDao.kt"
-    "$K/database/crypto/EncryptedGoalDao.kt"
-    "$K/database/repository/DatabaseGoalRepository.kt"
-    "$K/repository/GoalRepository.kt"
-    "$K/ui/composable/Goal*"
-    "$K/ui/composable/EditGoalScreen.kt"
-    "$K/ui/composable/TodayScreen.kt"
-    "$K/ui/composable/MonthSheetScreen.kt"
-    "$K/ui/composable/JournalScreens.kt"
     "$K/ui/composable/widgets/goals"
-    "$K/ui/composable/navigation/routes/GoalRoutes.kt"
-    "$K/ui/view/model/Goal*"
-    "$K/ui/view/model/EditGoalViewModel.kt"
-    "$K/ui/view/model/TodayViewModel.kt"
-    "$K/ui/view/model/JournalViewModel.kt"
-    "$K/ui/view/state/GoalsUIState.kt"
+    ":(glob)$K/**/*Goal*"
+    ":(glob)$K/**/*Journal*"
+    ":(glob)$K/**/Today*"
+    ":(glob)$K/**/MonthSheet*"
 )
+# A rule that matches nothing proves nothing: these files are known, and must be found.
+for known in database/dao/GoalDao.kt database/repository/DatabaseGoalRepository.kt \
+    ui/view/model/JournalViewModel.kt ui/composable/TodayScreen.kt ui/composable/MonthSheetScreen.kt; do
+    listed=$(git ls-files --cached --others --exclude-standard -- "${GOAL_FILES[@]}" | grep -cxF "$K/$known")
+    if (( listed != 1 )); then
+        echo "asset-audit.sh: the goals rule no longer reaches $K/$known" >&2
+        exit 2
+    fi
+done
 goal_imports=$(run_git_grep --untracked -nE '^import (ist\.civil|mobi\.giza)\.compose\.(network|hermes|bunker)\.' -- "${GOAL_FILES[@]}") || exit $?
 
 named=$(run_git_grep --untracked -nwE 'AssetAttestation' -- "${MAIN[@]}" \

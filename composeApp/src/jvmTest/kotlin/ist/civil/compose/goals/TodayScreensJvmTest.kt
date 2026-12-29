@@ -10,6 +10,8 @@ import ist.civil.compose.ui.view.state.GoalsUIState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -130,5 +132,17 @@ class TodayScreensJvmTest {
         assertEquals(SheetMark.TICK, row.marks[28])
         assertEquals(SheetMark.FUTURE, row.marks[29])
         assertEquals(SheetMark.BLANK, sheet.rows.first { it.action.id == routines[1] }.marks[28])
+    }
+
+    @Test
+    fun `a tick that does not land says so`(): Unit = runBlocking {
+        val routines = threeRoutines()
+        val flaky = FlakyGoalRepository(h.repository).apply { failWrites = true }
+        val today = h.vm { TodayViewModel(flaky) }.also { it.initiate() }
+        today.loaded()
+        val said = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(10_000) { today.notSaved.first() } }
+        today.tick(routines[0], true)
+        said.await()
+        assertEquals(0, today.loaded().sheet.done, "the box shows what is stored")
     }
 }

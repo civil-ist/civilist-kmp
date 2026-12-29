@@ -107,13 +107,15 @@ private val DAY_NAMES: Map<DayOfWeek, StringResource> = mapOf(
 /**
  * The cell sheet (Phase 4a), the same from the grid and the list: the text, and for an action what
  * it is -- an idea, a task with a due date, or a routine with its days (D7, D8). **Move to…** and
- * **Clear** for a filled cell.
+ * **Clear** for a filled cell. The draft is the caller's, so it outlives the sheet; while [pending]
+ * the sheet takes no edits and no second write, so what lands is what the person sees.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditCellSheet(
     target: CellTarget,
-    initial: CellDraft,
+    draft: CellDraft,
+    onDraft: (CellDraft) -> Unit,
     filled: Boolean,
     /** For each of the other places, its name and what is there now (null when empty). */
     places: List<Pair<Int, String?>>,
@@ -125,11 +127,13 @@ fun EditCellSheet(
     onDismiss: () -> Unit,
     /** Why the last write failed; the draft stays as typed. */
     error: String? = null,
+    /** A write of this sheet is in flight. */
+    pending: Boolean = false,
     /** For a saved task: whether it is done. Null for anything else. */
     taskDone: Boolean? = null,
     onTaskDone: (Boolean) -> Unit = {},
 ) {
-    var draft by remember(target) { mutableStateOf(initial) }
+    val editable = !pending
     var moving by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     val isAction = target is CellTarget.Action
@@ -148,7 +152,8 @@ fun EditCellSheet(
             }
             OutlinedTextField(
                 value = draft.text,
-                onValueChange = { draft = draft.copy(text = it) },
+                onValueChange = { onDraft(draft.copy(text = it)) },
+                enabled = editable,
                 label = { Text(stringResource(if (isAction) Res.string.sheet_text_action else Res.string.sheet_text_pillar)) },
                 isError = textProblem != null,
                 supportingText = textProblem?.let { { Text(stringResource(it)) } },
@@ -162,7 +167,8 @@ fun EditCellSheet(
                     kinds.forEachIndexed { index, (kind, label) ->
                         SegmentedButton(
                             selected = draft.kind == kind,
-                            onClick = { draft = draft.copy(kind = kind) },
+                            onClick = { onDraft(draft.copy(kind = kind)) },
+                            enabled = editable,
                             shape = SegmentedButtonDefaults.itemShape(index, kinds.size),
                         ) {
                             // One word each, so three fit a phone's width beside the selected check
@@ -176,12 +182,12 @@ fun EditCellSheet(
                         GoalDateField(
                             label = stringResource(Res.string.sheet_due),
                             date = draft.dueOn,
-                            enabled = true,
-                            onDate = { draft = draft.copy(dueOn = it) },
+                            enabled = editable,
+                            onDate = { onDraft(draft.copy(dueOn = it)) },
                         )
                         // A task with no due date never reaches the check sheet: it is done here.
                         if (taskDone != null) {
-                            TextButton(onClick = { onTaskDone(!taskDone) }) {
+                            TextButton(onClick = { onTaskDone(!taskDone) }, enabled = editable) {
                                 Text(stringResource(if (taskDone) Res.string.sheet_mark_not_done else Res.string.sheet_mark_done))
                             }
                         }
@@ -192,7 +198,8 @@ fun EditCellSheet(
                             Weekdays.WEEK.forEach { day ->
                                 FilterChip(
                                     selected = Weekdays.includes(draft.weekdays, day),
-                                    onClick = { draft = draft.copy(weekdays = Weekdays.toggle(draft.weekdays, day)) },
+                                    onClick = { onDraft(draft.copy(weekdays = Weekdays.toggle(draft.weekdays, day))) },
+                                    enabled = editable,
                                     label = { Text(stringResource(DAY_NAMES.getValue(day))) },
                                 )
                             }
@@ -207,11 +214,11 @@ fun EditCellSheet(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap), verticalAlignment = Alignment.CenterVertically) {
                 if (filled) {
-                    TextButton(onClick = { moving = true }) { Text(stringResource(Res.string.sheet_move)) }
-                    TextButton(onClick = { clearing = true }) { Text(stringResource(Res.string.sheet_clear)) }
+                    TextButton(onClick = { moving = true }, enabled = editable) { Text(stringResource(Res.string.sheet_move)) }
+                    TextButton(onClick = { clearing = true }, enabled = editable) { Text(stringResource(Res.string.sheet_clear)) }
                 }
                 Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = { onSave(draft) }, enabled = draft.canSave) { Text(stringResource(Res.string.sheet_save)) }
+                    Button(onClick = { onSave(draft) }, enabled = editable && draft.canSave) { Text(stringResource(Res.string.sheet_save)) }
                 }
             }
         }
